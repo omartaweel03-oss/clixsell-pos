@@ -123,6 +123,19 @@ class FakeProductBackend {
   /// When true, every request fails as if the server were not running.
   bool offline = false;
 
+  // ── Offline & Sync M1 ──
+  /// The next N checkouts (POST /api/sales) fail on the network BEFORE reaching the server.
+  int dropSalesBeforeServer = 0;
+
+  /// The next N checkouts are COMPLETED by the server, then the answer is lost (network error).
+  int loseSaleResponses = 0;
+
+  /// GET /api/health answers DOWN (503) when false.
+  bool healthy = true;
+
+  /// Every checkout body received by the server (in order).
+  final List<Map<String, dynamic>> checkoutBodies = [];
+
   /// When true, only the product list fails (as if that call broke).
   bool productsUnavailable = false;
 
@@ -293,6 +306,9 @@ class FakeProductBackend {
   /// Ends every login, e.g. to simulate an expired session.
   void endAllSessions() => _sessions.clear();
 
+  /// Login tokens currently valid (Offline & Sync M1: to prove none is ever stored with the cart).
+  List<String> get activeTokens => _sessions.keys.toList();
+
   /// A logged-in [ProductApiClient] for [username] (no UI needed).
   ProductApiClient apiClient({String as = 'shini.admin'}) {
     final token = 'token-${_nextToken++}';
@@ -334,6 +350,13 @@ class FakeProductBackend {
         : jsonDecode(request.body) as Map<String, dynamic>;
 
     if (path == '/api/auth/login' && method == 'POST') return _login(body());
+    if (path == '/api/health' && method == 'GET') {
+      return healthy ? _json(200, {'status': 'UP'}) : _json(503, {'status': 'DOWN'});
+    }
+    if (path == '/api/sales' && method == 'POST' && dropSalesBeforeServer > 0) {
+      dropSalesBeforeServer--;
+      throw http.ClientException('Connection refused');
+    }
 
     final user = _currentUser(request);
     if (user == null) return _error(401, 'UNAUTHORIZED', 'Please log in');
@@ -924,15 +947,56 @@ class FakeProductBackend {
       final saleId = suspendedId != null
           ? int.parse(suspendedId.group(1)!)
           : b['saleId'] as int?;
-      return _saveSale(
+      if (complete) checkoutBodies.add(b);
+      // Offline & Sync M1: the same request id in the same store returns the sale it completed
+      final key = complete ? b['clientRequestId'] as String? : null;
+      if (key != null) {
+        final done = sales.where((x) => x['storeId'] == storeId && x['clientRequestId'] == key).firstOrNull;
+        if (done != null) {
+          final same = jsonEncode(_lineKey(b['items'] as List)) == jsonEncode(done['_lineKey']) &&
+              b['paymentMethod'] == done['paymentMethod'];
+          if (!same) return _error(409, 'REQUEST_KEY_USED', 'This request id was already used for a different sale');
+          // as the real server: the cash amount is not stored; the change is worked out again from this request
+          final received = b['cashReceived'] as num?;
+          return _json(200, {
+            ...done,
+            if (received != null) 'cashReceived': received.toDouble(),
+            if (received != null)
+              'changeDue': ((received * 100).round() - ((done['total'] as double) * 100).round()) / 100,
+          });
+        }
+      }
+      final saved = _saveSale(
         user,
         storeId,
         b,
         saleId: suspendNew ? null : saleId,
         complete: complete,
       );
+      if (key != null && saved.statusCode == 201) {
+        final savedId = (jsonDecode(saved.body) as Map)['saleId'];
+        final sale = sales.firstWhere((x) => x['saleId'] == savedId);
+        sale['clientRequestId'] = key;
+        sale['_lineKey'] = _lineKey(b['items'] as List);
+      }
+      if (complete && saved.statusCode == 201 && loseSaleResponses > 0) {
+        loseSaleResponses--;
+        throw http.ClientException('Connection reset after the sale was saved');
+      }
+      return saved;
     }
     return _error(400, 'BAD_REQUEST', 'Unexpected request');
+  }
+
+  /// The lines of a checkout, merged per product/package and sorted (to compare retries).
+  static List<String> _lineKey(List items) {
+    final m = <String, int>{};
+    for (final l in items) {
+      final x = l as Map;
+      final k = '${x['productId']}/${x['packageId']}';
+      m[k] = (m[k] ?? 0) + (x['quantity'] as num).toInt();
+    }
+    return [for (final e in (m.entries.toList()..sort((a, b) => a.key.compareTo(b.key)))) '${e.key}=${e.value}'];
   }
 
   http.Response _saveSale(

@@ -5,6 +5,7 @@ import '../../l10n/checkout_strings.dart';
 import '../../models/product.dart';
 import '../../models/product_category.dart';
 import '../../models/sale.dart';
+import '../../state/connection_monitor.dart';
 import '../../state/pos_cart.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/formatters.dart';
@@ -1045,6 +1046,104 @@ class PosActionBar extends StatelessWidget {
           },
         ),
       ),
+    );
+  }
+}
+
+/// Offline & Sync M1: a checkout got no answer — the sale MAY be recorded. Retry (never twice) or discard.
+class UncertainCheckoutBanner extends StatelessWidget {
+  const UncertainCheckoutBanner({
+    super.key,
+    required this.busy,
+    required this.onRetry,
+    required this.onDiscard,
+  });
+
+  final bool busy;
+  final VoidCallback onRetry;
+  final VoidCallback onDiscard;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    return Container(
+      key: const Key('uncertainCheckoutBanner'),
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: AppColors.warningSoft,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.warning),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.help_outline_rounded, color: AppColors.warning),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(s.checkoutUncertainTitle, style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text(s.checkoutUncertainBody, style: const TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          TextButton(
+            key: const Key('discardUncertainButton'),
+            onPressed: busy ? null : onDiscard,
+            child: Text(s.discardUncertain),
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          FilledButton.icon(
+            key: const Key('retryCheckoutButton'),
+            onPressed: busy ? null : onRetry,
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: Text(s.retryCheckout),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Offline & Sync M1: the LOCAL store backend's state (not the internet; there is no cloud yet).
+class ConnectionIndicator extends StatelessWidget {
+  const ConnectionIndicator({super.key, required this.monitor, required this.uncertain});
+
+  final ConnectionMonitor monitor;
+  final bool uncertain;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    return ListenableBuilder(
+      listenable: monitor,
+      builder: (context, _) {
+        final (Color color, IconData icon, String text) = switch (monitor.status) {
+          _ when uncertain => (AppColors.warning, Icons.help_outline_rounded, s.checkoutUncertainShort),
+          BackendStatus.connected => (AppColors.success, Icons.check_circle_rounded, s.backendConnected),
+          BackendStatus.disconnected => (AppColors.danger, Icons.link_off_rounded, s.backendDisconnected),
+          BackendStatus.unknown => (AppColors.textMuted, Icons.sync_rounded, s.backendChecking),
+        };
+        return Padding(
+          padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+          child: Semantics(
+            label: text,
+            child: Row(
+              key: const Key('connectionIndicator'),
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 14, color: color),
+                const SizedBox(width: 4),
+                Text(text, style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600)),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

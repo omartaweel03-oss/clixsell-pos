@@ -13,6 +13,7 @@ class SaleDraft {
     this.paymentMethod,
     this.cashReceivedCents,
     this.cheque,
+    this.clientRequestId,
   });
 
   /// line key → quantity. The key is the product id (pieces), or "productId@packageId" for
@@ -30,6 +31,22 @@ class SaleDraft {
   /// CHEQUE only (feature 9): number, bank, amount, dueDate (yyyy-MM-dd), notes.
   final Map<String, dynamic>? cheque;
 
+  /// Offline & Sync M1: one id per checkout, sent again unchanged when the checkout is retried,
+  /// so the backend completes it at most once.
+  final String? clientRequestId;
+
+  /// The same draft with the checkout's request id.
+  SaleDraft withClientRequestId(String id) => SaleDraft(
+    lines: lines,
+    saleId: saleId,
+    discountType: discountType,
+    discountValue: discountValue,
+    paymentMethod: paymentMethod,
+    cashReceivedCents: cashReceivedCents,
+    cheque: cheque,
+    clientRequestId: id,
+  );
+
   /// The same draft with the cheque handed over.
   SaleDraft withCheque(Map<String, dynamic> details) => SaleDraft(
     lines: lines,
@@ -39,6 +56,7 @@ class SaleDraft {
     paymentMethod: paymentMethod,
     cashReceivedCents: cashReceivedCents,
     cheque: details,
+    clientRequestId: clientRequestId,
   );
 
   /// The same draft with the cash amount received.
@@ -50,6 +68,7 @@ class SaleDraft {
     paymentMethod: paymentMethod,
     cashReceivedCents: cents,
     cheque: cheque,
+    clientRequestId: clientRequestId,
   );
 
   Map<String, dynamic> toJson() => {
@@ -68,6 +87,7 @@ class SaleDraft {
     // cents / 100 prints the exact decimal (e.g. 4010 -> 40.1)
     if (cashReceivedCents != null) 'cashReceived': cashReceivedCents! / 100,
     if (cheque != null) 'cheque': cheque,
+    if (clientRequestId != null) 'clientRequestId': clientRequestId,
   };
 }
 
@@ -87,6 +107,12 @@ class SalesApiClient {
   SalesApiClient(this._http);
 
   final ApiHttp _http;
+
+  /// Sends EXACTLY this checkout body (Offline & Sync M1): a retry repeats the first attempt
+  /// byte for byte, request id included, so the backend returns the sale it already completed.
+  Future<Sale> completeSaleBody(Map<String, dynamic> body) async => Sale.fromJson(
+    await _http.post('/sales', body) as Map<String, dynamic>,
+  );
 
   Future<Sale> completeSale(SaleDraft draft) async => Sale.fromJson(
     await _http.post('/sales', draft.toJson()) as Map<String, dynamic>,

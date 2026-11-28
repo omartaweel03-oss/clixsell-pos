@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../services/health_api_client.dart';
+
 import '../l10n/app_strings.dart';
 import '../models/app_user.dart';
 import '../models/product.dart';
@@ -427,6 +429,7 @@ class _AppShellState extends State<AppShell> {
           shifts: ShiftApiClient(widget.http),
           favorites: FavoriteApiClient(widget.http),
           packages: PackageApiClient(widget.http),
+          health: HealthApiClient(widget.http),
           message: message,
         );
       case SidebarDestination.cheques:

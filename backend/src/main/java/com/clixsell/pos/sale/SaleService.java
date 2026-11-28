@@ -65,8 +65,108 @@ public class SaleService {
         this.events = events;
     }
 
+    /** Offline & Sync M1: the id of one checkout (as other request keys in the system). */
+    private static final java.util.regex.Pattern REQUEST_ID = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{8,100}");
+
+    /** A completed checkout and whether it was completed by THIS request (false = an earlier one, replayed). */
+    public record Outcome(SaleResponse sale, boolean replayed) {
+    }
+
     /** Completes the current invoice (new or resumed): stock, payment and receipt. */
     public SaleResponse complete(CurrentUser user, SaleRequest request) {
+        return completeOnce(user, request).sale();
+    }
+
+    /**
+     * Completes a checkout at most once per request id (Offline & Sync M1). A request whose id already
+     * completed a sale in this store gets THAT sale back — nothing is sold, paid, deducted or recorded
+     * again — provided it describes the same sale; the id with other sale data is refused (409
+     * REQUEST_KEY_USED). Requests run one after another on the single database connection, so two
+     * simultaneous requests with one id cannot both complete; the V7 unique index (store_id,
+     * client_request_id) is the last line of defence. Without an id the behaviour is unchanged.
+     */
+    public Outcome completeOnce(CurrentUser user, SaleRequest request) {
+        String key = request == null ? null : request.clientRequestId();
+        if (key != null) {
+            if (!REQUEST_ID.matcher(key).matches()) {
+                throw new ValidationException(Map.of("clientRequestId", "A request id has 8–100 letters, digits, - or _"));
+            }
+            java.util.Optional<Sale> done = sales.findByStore_StoreIdAndClientRequestId(user.requireStoreId(), key);
+            if (done.isPresent()) return new Outcome(replay(done.get(), request), true);
+        }
+        return new Outcome(completeNew(user, request, key), false);
+    }
+
+    /** The sale an earlier request with this id completed — only if this request describes the same sale. */
+    private SaleResponse replay(Sale s, SaleRequest r) {
+        if (!sameSale(s, r)) {
+            throw new ConflictException("REQUEST_KEY_USED", "clientRequestId",
+                    "This request id was already used for a different sale (invoice " + s.getInvoiceNumber() + ")");
+        }
+        SaleResponse response = SaleResponse.from(s);
+        BigDecimal change = replayedChange(r, s);
+        return change == null ? response : response.withCash(r.cashReceived().doubleValue(), change.doubleValue());
+    }
+
+    /**
+     * The amount handed over is not stored (Milestone B: it is never revenue, the payment is recorded at the
+     * amount due), so a replay checks it with EXACTLY the rules of a first checkout — cash sales only, at most
+     * 2 decimals, enough to cover — against the amount due AS RECORDED (cash rounding included), and works the
+     * change out again. Nothing is written: the payment, stock and drawer stay as the first request left them.
+     */
+    static BigDecimal replayedChange(SaleRequest r, Sale s) {
+        BigDecimal received = r.cashReceived();
+        if (received == null) return null;
+        if (r.paymentMethod() != PaymentMethod.CASH) {
+            throw new ValidationException(Map.of("cashReceived", "The amount received is only for cash payments"));
+        }
+        if (received.signum() <= 0 || received.stripTrailingZeros().scale() > 2) {
+            throw new ValidationException(Map.of("cashReceived", "Enter the amount received, with at most 2 decimals"));
+        }
+        BigDecimal due = BigDecimal.valueOf(s.payableMinor(), 2);
+        if (received.compareTo(due) < 0) {
+            throw new ValidationException(Map.of("cashReceived", "The amount received is "
+                    + received.setScale(2, RoundingMode.HALF_UP).toPlainString() + "; still to pay: "
+                    + due.subtract(received).setScale(2, RoundingMode.HALF_UP).toPlainString()));
+        }
+        return received.subtract(due).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** Same lines (product, unit, quantity — merged as the invoice merges them), payment, discount, cheque. */
+    private boolean sameSale(Sale s, SaleRequest r) {
+        if (s.getStatus() != SaleStatus.COMPLETED) return false;
+        if (r.saleId() != null && !r.saleId().equals(s.getSaleId())) return false;
+        if (r.paymentMethod() != s.getPaymentMethod()) return false;
+        if (r.items() == null || r.items().isEmpty()) return false;
+        Map<String, Integer> asked = new java.util.TreeMap<>();
+        for (SaleRequest.Line l : r.items()) {
+            if (l == null || l.productId() == null || l.quantity() == null) return false;
+            asked.merge(l.productId() + "/" + l.packageId(), l.quantity(), Integer::sum);
+        }
+        Map<String, Integer> sold = new java.util.TreeMap<>();
+        for (SaleItem i : s.getItems()) {
+            sold.merge((i.getProduct() == null ? null : i.getProduct().getProductId()) + "/" + i.getPackageId(),
+                    i.getQuantity(), Integer::sum);
+        }
+        if (!asked.equals(sold)) return false;
+        BigDecimal discount;
+        try {
+            discount = Sale.discountAmount(Money.of(s.getSubtotal()), r.discountType(), r.discountValue());
+        } catch (ValidationException e) {
+            return false;
+        }
+        if (discount.compareTo(Money.of(s.getDiscount())) != 0) return false;
+        if (s.getPaymentMethod() == PaymentMethod.CHEQUE) {
+            if (r.cheque() == null) return false;
+            String[] c = cheques.numberAndBank(s.getStore().getStoreId(), s.getSaleId());
+            String number = r.cheque().number() == null ? "" : r.cheque().number().strip();
+            String bank = r.cheque().bank() == null ? "" : r.cheque().bank().strip();
+            return c != null && c[0].equals(number) && c[1].equals(bank);
+        }
+        return r.cheque() == null;
+    }
+
+    private SaleResponse completeNew(CurrentUser user, SaleRequest request, String key) {
         Sale sale = openSale(user, request);
         int step = sale.getStore().getCashRoundingMinor();
         BigDecimal change = cashChange(request, sale, step);
@@ -87,6 +187,7 @@ public class SaleService {
         // the completing user's open cash shift (refused before any change when the store requires one)
         Long shiftId = shifts.shiftForTill(user, true);
         sale.completeSale(request.paymentMethod(), shiftId, step);
+        if (key != null) sale.setClientRequestId(key);
         Sale saved = sales.save(sale);
         if (cheque != null) {
             sales.flush(); // the sale and its payment exist; the cheque points to them

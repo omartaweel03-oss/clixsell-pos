@@ -21,6 +21,7 @@ import java.util.List;
  *
  * <pre>
  * POST   /api/sales                        complete the current invoice   → INSERT sale, items, payment, receipt; UPDATE stock
+ *                                          (optional clientRequestId: a retry returns the same sale, 200)
  * POST   /api/sales/suspended              suspend a new invoice          → INSERT sale (SUSPENDED) + items
  * PUT    /api/sales/suspended/{id}         suspend a resumed invoice again→ UPDATE
  * GET    /api/sales/suspended              suspended invoices of the store
@@ -39,10 +40,18 @@ public class SaleController {
         this.service = service;
     }
 
+    /**
+     * 201 when this request completed the sale; 200 with header Idempotent-Replay: true when an earlier
+     * request with the same clientRequestId already did (Offline & Sync M1) — the same sale, nothing new.
+     */
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public SaleResponse complete(@AuthenticationPrincipal CurrentUser user, @RequestBody SaleRequest request) {
-        return service.complete(user, request);
+    public org.springframework.http.ResponseEntity<SaleResponse> complete(@AuthenticationPrincipal CurrentUser user,
+                                                                          @RequestBody SaleRequest request) {
+        SaleService.Outcome o = service.completeOnce(user, request);
+        if (o.replayed()) {
+            return org.springframework.http.ResponseEntity.ok().header("Idempotent-Replay", "true").body(o.sale());
+        }
+        return org.springframework.http.ResponseEntity.status(HttpStatus.CREATED).body(o.sale());
     }
 
     @PostMapping("/suspended")
