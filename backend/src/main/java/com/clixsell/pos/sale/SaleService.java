@@ -104,14 +104,32 @@ public class SaleService {
                     "This request id was already used for a different sale (invoice " + s.getInvoiceNumber() + ")");
         }
         SaleResponse response = SaleResponse.from(s);
-        if (r.cashReceived() == null) return response;
-        // the amount handed over is not stored (Milestone B): checked and the change worked out again
-        BigDecimal payable = BigDecimal.valueOf(s.payableMinor(), 2);
+        BigDecimal change = replayedChange(r, s);
+        return change == null ? response : response.withCash(r.cashReceived().doubleValue(), change.doubleValue());
+    }
+
+    /**
+     * The amount handed over is not stored (Milestone B: it is never revenue, the payment is recorded at the
+     * amount due), so a replay checks it with EXACTLY the rules of a first checkout — cash sales only, at most
+     * 2 decimals, enough to cover — against the amount due AS RECORDED (cash rounding included), and works the
+     * change out again. Nothing is written: the payment, stock and drawer stay as the first request left them.
+     */
+    static BigDecimal replayedChange(SaleRequest r, Sale s) {
         BigDecimal received = r.cashReceived();
-        if (received.signum() <= 0 || received.stripTrailingZeros().scale() > 2 || received.compareTo(payable) < 0) {
-            throw new ValidationException(Map.of("cashReceived", "The amount received must cover " + payable));
+        if (received == null) return null;
+        if (r.paymentMethod() != PaymentMethod.CASH) {
+            throw new ValidationException(Map.of("cashReceived", "The amount received is only for cash payments"));
         }
-        return response.withCash(received.doubleValue(), received.subtract(payable).doubleValue());
+        if (received.signum() <= 0 || received.stripTrailingZeros().scale() > 2) {
+            throw new ValidationException(Map.of("cashReceived", "Enter the amount received, with at most 2 decimals"));
+        }
+        BigDecimal due = BigDecimal.valueOf(s.payableMinor(), 2);
+        if (received.compareTo(due) < 0) {
+            throw new ValidationException(Map.of("cashReceived", "The amount received is "
+                    + received.setScale(2, RoundingMode.HALF_UP).toPlainString() + "; still to pay: "
+                    + due.subtract(received).setScale(2, RoundingMode.HALF_UP).toPlainString()));
+        }
+        return received.subtract(due).setScale(2, RoundingMode.HALF_UP);
     }
 
     /** Same lines (product, unit, quantity — merged as the invoice merges them), payment, discount, cheque. */

@@ -955,9 +955,15 @@ class FakeProductBackend {
         if (done != null) {
           final same = jsonEncode(_lineKey(b['items'] as List)) == jsonEncode(done['_lineKey']) &&
               b['paymentMethod'] == done['paymentMethod'];
-          return same
-              ? _json(200, done)
-              : _error(409, 'REQUEST_KEY_USED', 'This request id was already used for a different sale');
+          if (!same) return _error(409, 'REQUEST_KEY_USED', 'This request id was already used for a different sale');
+          // as the real server: the cash amount is not stored; the change is worked out again from this request
+          final received = b['cashReceived'] as num?;
+          return _json(200, {
+            ...done,
+            if (received != null) 'cashReceived': received.toDouble(),
+            if (received != null)
+              'changeDue': ((received * 100).round() - ((done['total'] as double) * 100).round()) / 100,
+          });
         }
       }
       final saved = _saveSale(

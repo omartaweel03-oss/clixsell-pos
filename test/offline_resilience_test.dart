@@ -258,4 +258,33 @@ void main() {
     await _tap(tester, 'nav-pos');
     expect(_qty(tester, '1'), '2');
   });
+
+  testWidgets('cash: tendered 50 for 12.00, answer lost, refresh, retry — the receipt shows the original change '
+      '38.00, one sale, one payment', (tester) async {
+    final backend = _backend()..loseSaleResponses = 1;
+    await _open(tester, backend);
+    await _tap(tester, 'posProduct-1');
+    await _tap(tester, 'posProduct-1');
+    await _tap(tester, 'posProduct-2'); // 5 + 5 + 2 = 12.00 (no tax in this store)
+    await _tap(tester, 'completeSaleButton'); // cash is the default
+    await tester.enterText(_k('cashReceivedField'), '50');
+    await tester.pumpAndSettle();
+    await _tap(tester, 'cashConfirm');
+    expect(_k('uncertainCheckoutBanner'), findsOneWidget);
+    expect(_completed(backend), hasLength(1));
+
+    await _open(tester, backend); // refresh: the same pending checkout comes back
+    expect(_k('uncertainCheckoutBanner'), findsOneWidget);
+    await _tap(tester, 'retryCheckoutButton'); // no cash dialog again: the stored request is resent
+    expect(_k('cashDialog'), findsNothing);
+    expect(_k('receiptDialog'), findsOneWidget);
+    final total = _completed(backend).single['total'] as double;
+    final change = (5000 - (total * 100).round()) / 100;
+    expect(find.textContaining(change.toStringAsFixed(2)), findsWidgets);
+    expect(backend.checkoutBodies, hasLength(2));
+    expect(backend.checkoutBodies.map((b) => b['cashReceived']).toSet(), {50.0},
+        reason: 'the amount handed over is resent unchanged');
+    expect(jsonEncode(backend.checkoutBodies[0]), jsonEncode(backend.checkoutBodies[1]));
+    expect(_completed(backend), hasLength(1));
+  });
 }

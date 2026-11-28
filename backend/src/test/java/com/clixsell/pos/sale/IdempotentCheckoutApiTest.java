@@ -288,4 +288,54 @@ class IdempotentCheckoutApiTest extends ApiTestBase {
                 .andExpect(jsonPath("$.status").value("UP"))
                 .andExpect(jsonPath("$.length()").value(1));
     }
+
+    // ── the cash amount handed over (not stored): a replay applies the first checkout's rules ──
+
+    @Test
+    void cashTendered_replayWithAnotherAmount_changeFollowsThatAmount_paymentStockAndDrawerUntouched() throws Exception {
+        as(shop.adminToken(), put("/api/store/settings"), "{\"cashRoundingMinor\":10}").andExpect(status().isOk());
+        openCashShifts(shop);
+        String key = "chk-0011-tender";
+        long id = jsonLong(sell(shop.cashierToken(), sale(key, line(oil, 1), "CASH", "\"cashReceived\":50"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.amountDue").value(20.0))
+                .andExpect(jsonPath("$.changeDue").value(30.0)).andReturn(), "saleId");
+        List<Long> after = footprint();
+        // the store changes its rounding step afterwards: the replay still uses the amount due AS RECORDED
+        as(shop.adminToken(), put("/api/store/settings"), "{\"cashRoundingMinor\":50}").andExpect(status().isOk());
+        sell(shop.cashierToken(), sale(key, line(oil, 1), "CASH", "\"cashReceived\":100")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.saleId").value(id))
+                .andExpect(jsonPath("$.amountDue").value(20.0))
+                .andExpect(jsonPath("$.cashReceived").value(100.0))
+                .andExpect(jsonPath("$.changeDue").value(80.0));
+        // without an amount: the sale, without any cash figures
+        sell(shop.cashierToken(), sale(key, line(oil, 1), "CASH", null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.cashReceived").doesNotExist()).andExpect(jsonPath("$.changeDue").doesNotExist());
+        assertThat(footprint()).isEqualTo(after);
+        assertThat(db.queryForList("SELECT amount FROM payments WHERE sale_id = ?", Double.class, id)).containsExactly(20.0);
+        assertThat(n("SELECT COUNT(*) FROM cash_movements")).isZero();
+        as(shop.cashierToken(), get("/api/shifts/current"), null).andExpect(jsonPath("$.shift.expectedCash").value(1020.0));
+        assertThat(stock(oil)).isEqualTo(49);
+    }
+
+    @Test
+    void cashTendered_replayIsCheckedLikeAFirstCheckout_tooLittle_badAmount_orNotCash_refusedAndNothingChanges() throws Exception {
+        String key = "chk-0012-tender-rules";
+        sell(shop.cashierToken(), sale(key, line(water, 2), "CASH", "\"cashReceived\":20")).andExpect(status().isCreated());
+        List<Long> after = footprint();
+        sell(shop.cashierToken(), sale(key, line(water, 2), "CASH", "\"cashReceived\":15")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.cashReceived").value("The amount received is 15.00; still to pay: 5.00"));
+        sell(shop.cashierToken(), sale(key, line(water, 2), "CASH", "\"cashReceived\":20.001")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.cashReceived").value("Enter the amount received, with at most 2 decimals"));
+        // a CARD sale never has a cash amount, retried or not
+        String card = "chk-0013-card-tender";
+        sell(shop.cashierToken(), sale(card, line(water, 1), "CARD", null)).andExpect(status().isCreated());
+        List<Long> afterCard = footprint();
+        sell(shop.cashierToken(), sale(card, line(water, 1), "CARD", "\"cashReceived\":50")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.cashReceived").value("The amount received is only for cash payments"));
+        sell(shop.cashierToken(), sale(card, line(water, 1), "CARD", null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.changeDue").doesNotExist());
+        assertThat(footprint()).isEqualTo(afterCard);
+        assertThat(after.get(0) + 1).isEqualTo(afterCard.get(0));
+        assertThat(stock(water)).isEqualTo(197);
+    }
 }
