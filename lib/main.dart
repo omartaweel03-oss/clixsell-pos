@@ -9,6 +9,7 @@ import 'services/product_api_client.dart';
 import 'state/auth_session.dart';
 import 'state/language_preference.dart';
 import 'services/sales_api_client.dart';
+import 'state/cart_storage.dart';
 import 'state/pos_cart.dart';
 import 'state/product_store.dart';
 import 'theme/app_theme.dart';
@@ -146,11 +147,35 @@ class _LoggedInState extends State<_LoggedIn> {
     if (widget.user.role.worksInStore) {
       // Products come from the backend API, which returns only this
       // user's store and stores them in the database.
-      _products = ProductStore(api: ProductApiClient(widget.session.http))
-        ..load();
-      _cart = PosCart();
+      _products = ProductStore(api: ProductApiClient(widget.session.http));
+      // Offline & Sync M1: the unfinished invoice survives a browser refresh (per store and user)
+      _cart = PosCart(
+        storage: SharedPreferencesCartStorage(
+          storeId: widget.user.storeId,
+          userId: widget.user.userId,
+        ),
+      );
+      _loadProductsAndRestoreCart();
       _loadStoreSettings();
     }
+  }
+
+  /// Products first, then the invoice saved before a reload (it needs the current products).
+  Future<void> _loadProductsAndRestoreCart() async {
+    final products = _products!;
+    await products.load();
+    if (!mounted) return;
+    if (products.products.isNotEmpty) {
+      await _cart?.restoreSaved(products.products);
+      return;
+    }
+    // products could not be loaded yet (e.g. the server is back later): restore when they arrive
+    void once() {
+      if (products.products.isEmpty || !mounted) return;
+      products.removeListener(once);
+      _cart?.restoreSaved(products.products);
+    }
+    products.addListener(once);
   }
 
   /// Tax rate and maximum discount of the user's store, for the POS totals.

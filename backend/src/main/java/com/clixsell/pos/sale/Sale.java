@@ -107,6 +107,10 @@ public class Sale {
      * V7, D4: cash rounding in agorot (payable − total; 0 = none). The invoice total itself is never
      * changed; the payment records total + rounding. Fixed once the sale is completed.
      */
+    /** Offline & Sync M1: the checkout's request id (V7 column, unique per store); null = none sent. */
+    @Column(name = "client_request_id")
+    private String clientRequestId;
+
     @Column(name = "rounding_minor", nullable = false)
     private long roundingMinor = 0;
 
@@ -210,7 +214,7 @@ public class Sale {
         updatedAt = now();
     }
 
-    private static BigDecimal discountAmount(BigDecimal subtotal, DiscountType type, Double value) {
+    static BigDecimal discountAmount(BigDecimal subtotal, DiscountType type, Double value) {
         if (value == null || value == 0) return BigDecimal.ZERO;
         if (value.isNaN() || value.isInfinite() || value < 0) {
             throw new ValidationException(Map.of("discountValue", "Discount must be 0 or more"));
@@ -361,6 +365,16 @@ public class Sale {
     }
 
     /** The payment method of a completed sale, or null. */
+    public String getClientRequestId() { return clientRequestId; }
+
+    /** Set once, when the sale is completed with a request id. */
+    void setClientRequestId(String id) {
+        if (clientRequestId != null && !clientRequestId.equals(id)) {
+            throw new IllegalStateException("The request id of a sale never changes");
+        }
+        clientRequestId = id;
+    }
+
     public PaymentMethod getPaymentMethod() {
         return payments.isEmpty() ? null : payments.get(0).getMethod();
     }

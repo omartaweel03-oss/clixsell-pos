@@ -12,6 +12,9 @@ public interface SaleRepository extends JpaRepository<Sale, Long> {
 
     Optional<Sale> findBySaleIdAndStore_StoreId(Long saleId, Long storeId);
 
+    /** Offline & Sync M1: the sale completed with this request id in this store (unique per store, V7). */
+    Optional<Sale> findByStore_StoreIdAndClientRequestId(Long storeId, String clientRequestId);
+
     List<Sale> findAllByStore_StoreIdAndStatusOrderBySaleIdDesc(Long storeId, SaleStatus status);
 
     /** A completed sale of the store, found by its invoice number or receipt QR code. */

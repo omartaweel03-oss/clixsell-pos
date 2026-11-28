@@ -6,6 +6,9 @@ import '../../models/product_category.dart';
 import '../../models/sale.dart';
 import '../../services/api_http.dart';
 import '../../services/sales_api_client.dart';
+import '../../services/health_api_client.dart';
+import '../../services/purchase_api_client.dart' show newClientId;
+import '../../state/connection_monitor.dart';
 import '../../state/pos_cart.dart';
 import '../../state/product_store.dart';
 import '../../theme/app_theme.dart';
@@ -38,6 +41,7 @@ class PosPage extends StatefulWidget {
     this.shifts,
     this.favorites,
     this.packages,
+    this.health,
   });
 
   final SalesApiClient api;
@@ -50,6 +54,9 @@ class PosPage extends StatefulWidget {
 
   /// Cartons / boxes (feature 6); null = pieces only.
   final PackageApiClient? packages;
+
+  /// Offline & Sync M1: the local backend's health check (null = no connection indicator).
+  final HealthApiClient? health;
 
   /// Shown once when the page opens (e.g. "Invoice INV-000003 resumed").
   final String? message;
@@ -70,6 +77,9 @@ class _PosPageState extends State<PosPage> {
   final _shiftBar = GlobalKey<PosShiftBarState>();
   List<String> _favoriteIds = const [];
 
+  /// Offline & Sync M1: is the local store backend answering?
+  ConnectionMonitor? _connection;
+
   @override
   void initState() {
     super.initState();
@@ -82,6 +92,26 @@ class _PosPageState extends State<PosPage> {
     _refreshStoreSettings();
     _loadFavorites();
     _loadPackages();
+    final health = widget.health;
+    if (health != null) _connection = ConnectionMonitor(health)..start();
+  }
+
+  /// A pending checkout locks the invoice: tells the cashier and returns true.
+  bool _lockedByCheckout() {
+    if (!PosCartScope.read(context).isLocked) return false;
+    _toast(AppStrings.of(context).checkoutLocked, error: true);
+    return true;
+  }
+
+  /// The invoice restored after a reload (once): a short message.
+  void _announceRestore(PosCart cart) {
+    final r = cart.takeRestored();
+    if (r == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final s = AppStrings.of(context);
+      _toast(r.missing.isEmpty ? s.cartRestored(r.lines) : '${s.cartRestored(r.lines)} ${s.cartRestoredMissing}');
+    });
   }
 
   /// Active packages of the store (prices come from the backend at checkout anyway).
@@ -131,6 +161,7 @@ class _PosPageState extends State<PosPage> {
 
   @override
   void dispose() {
+    _connection?.dispose();
     _search.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -196,12 +227,15 @@ class _PosPageState extends State<PosPage> {
         _toast(s.outOfStockMsg(product.name), error: true);
       case AddResult.stockLimit:
         _toast(s.stockLimit(product.name, product.quantity), error: true);
+      case AddResult.locked:
+        _toast(s.checkoutLocked, error: true);
     }
   }
 
   void _increment(String productId) {
     final s = AppStrings.of(context);
     final cart = PosCartScope.read(context);
+    if (_lockedByCheckout()) return;
     if (cart.increment(productId) == AddResult.stockLimit) {
       final p = cart.lineFor(productId)!.product;
       _toast(s.stockLimit(p.name, p.quantity), error: true);
@@ -251,6 +285,7 @@ class _PosPageState extends State<PosPage> {
   Future<void> _clearAll() async {
     final s = AppStrings.of(context);
     final cart = PosCartScope.read(context);
+    if (_lockedByCheckout()) return;
     final ok = await confirmAction(
       context,
       title: s.confirmCancelTitle,
@@ -268,36 +303,52 @@ class _PosPageState extends State<PosPage> {
   Future<void> _complete() async {
     final s = AppStrings.of(context);
     final cart = PosCartScope.read(context);
-    if (cart.isEmpty || _busy || _askingCash) return;
-    var draft = cart.toDraft(withPayment: true);
-    // Cash: ask how much the customer gave (feature 3). The server checks
-    // it against its own total and answers with the change.
-    if (cart.paymentMethod == PaymentMethod.cash) {
-      _askingCash = true; // a second Complete cannot open a second dialog
-      final int? received;
-      try {
-        received = await CashPaymentDialog.show(context, cart.amountDueCents);
-      } finally {
-        _askingCash = false;
+    if (_busy || _askingCash) return;
+    final Map<String, dynamic> body;
+    final pending = cart.pendingCheckout;
+    if (pending != null) {
+      // Offline & Sync M1: a checkout whose outcome is unknown is sent again EXACTLY as before
+      // (same request id): the backend returns the sale it may already have completed.
+      body = pending.body;
+    } else {
+      if (cart.isEmpty) return;
+      var draft = cart.toDraft(withPayment: true);
+      // Cash: ask how much the customer gave (feature 3). The server checks
+      // it against its own total and answers with the change.
+      if (cart.paymentMethod == PaymentMethod.cash) {
+        _askingCash = true; // a second Complete cannot open a second dialog
+        final int? received;
+        try {
+          received = await CashPaymentDialog.show(context, cart.amountDueCents);
+        } finally {
+          _askingCash = false;
+        }
+        if (!mounted || received == null) return;
+        draft = draft.withCashReceived(received);
+      } else if (cart.paymentMethod == PaymentMethod.cheque) {
+        // feature 9: the cheque handed over; the backend checks it and records it RECEIVED
+        _askingCash = true;
+        final Map<String, dynamic>? details;
+        try {
+          details = await ChequePaymentDialog.show(context, cart.totalCents);
+        } finally {
+          _askingCash = false;
+        }
+        if (!mounted || details == null) return;
+        draft = draft.withCheque(details);
       }
-      if (!mounted || received == null) return;
-      draft = draft.withCashReceived(received);
-    } else if (cart.paymentMethod == PaymentMethod.cheque) {
-      // feature 9: the cheque handed over; the backend checks it and records it RECEIVED
-      _askingCash = true;
-      final Map<String, dynamic>? details;
-      try {
-        details = await ChequePaymentDialog.show(context, cart.totalCents);
-      } finally {
-        _askingCash = false;
-      }
-      if (!mounted || details == null) return;
-      draft = draft.withCheque(details);
+      // one id per checkout, kept (with the exact body) until the backend answers
+      final id = 'pos-${newClientId()}';
+      body = draft.withClientRequestId(id).toJson();
+      cart.beginCheckout(id, body);
     }
     setState(() => _busy = true);
+    // the id is stored before the request leaves: a reload during the request can still retry it
+    await cart.persistNow();
     try {
-      final sale = await widget.api.completeSale(draft);
-      cart.reset();
+      final sale = await widget.api.completeSaleBody(body);
+      _connection?.reportReachable();
+      cart.checkoutCompleted();
       if (!mounted) return;
       setState(() => _busy = false);
       _toast(s.saleCompleted(sale.invoiceNumber));
@@ -308,6 +359,16 @@ class _PosPageState extends State<PosPage> {
         builder: (_) => ReceiptDialog(sale: sale),
       );
     } on ApiException catch (e) {
+      if (e.isNetworkError) {
+        // no answer: the sale MAY be recorded — never reported as failed; retry or discard only
+        _connection?.reportUnreachable();
+        final again = cart.checkoutUncertain;
+        cart.checkoutUnanswered();
+        if (mounted) _toast(again ? s.stillNoAnswer : s.checkoutUncertainBody, error: true);
+        return;
+      }
+      // the backend answered with a refusal: nothing was recorded, the invoice can change again
+      cart.checkoutRefused();
       if (!mounted) return;
       setState(() => _busy = false);
       if (e.code == 'INSUFFICIENT_STOCK') {
@@ -347,9 +408,27 @@ class _PosPageState extends State<PosPage> {
     }
   }
 
+  /// Drops an uncertain checkout after a clear warning that it may already be recorded.
+  Future<void> _discardUncertain() async {
+    final s = AppStrings.of(context);
+    final cart = PosCartScope.read(context);
+    if (!cart.checkoutUncertain || _busy) return;
+    final ok = await confirmAction(
+      context,
+      title: s.discardUncertainTitle,
+      body: s.discardUncertainBody,
+      confirmLabel: s.discardUncertain,
+      cancelLabel: s.keepInvoice,
+      icon: Icons.warning_amber_rounded,
+      color: AppColors.danger,
+    );
+    if (ok) cart.discardUncertainCheckout();
+  }
+
   Future<void> _suspend() async {
     final s = AppStrings.of(context);
     final cart = PosCartScope.read(context);
+    if (_lockedByCheckout()) return;
     if (cart.isEmpty) {
       _toast(s.emptyInvoiceBody, error: true);
       return;
@@ -369,6 +448,7 @@ class _PosPageState extends State<PosPage> {
   Future<void> _openSuspended() async {
     final s = AppStrings.of(context);
     final cart = PosCartScope.read(context);
+    if (_lockedByCheckout()) return;
     final sale = await showDialog<Sale>(
       context: context,
       builder: (_) => SuspendedInvoicesDialog(
@@ -387,6 +467,7 @@ class _PosPageState extends State<PosPage> {
   Future<void> _newInvoice() async {
     final s = AppStrings.of(context);
     final cart = PosCartScope.read(context);
+    if (_lockedByCheckout()) return;
     if (!cart.isEmpty) {
       final ok = await confirmAction(
         context,
@@ -404,6 +485,7 @@ class _PosPageState extends State<PosPage> {
   Future<void> _cancel() async {
     final s = AppStrings.of(context);
     final cart = PosCartScope.read(context);
+    if (_lockedByCheckout()) return;
     final resumed = cart.resumedSaleId;
     if (cart.isEmpty && resumed == null) return;
     final ok = await confirmAction(
@@ -446,6 +528,7 @@ class _PosPageState extends State<PosPage> {
   Widget build(BuildContext context) {
     final store = ProductStoreScope.of(context);
     final cart = PosCartScope.of(context);
+    _announceRestore(cart);
     final products = _visibleProducts(store.products);
     final categories = [
       for (final c in ProductCategory.values)
@@ -518,6 +601,20 @@ class _PosPageState extends State<PosPage> {
                     key: _shiftBar,
                     api: widget.shifts!,
                     onMessage: (m, {error = false}) => _toast(m, error: error),
+                  ),
+                if (PosCartScope.of(context).checkoutUncertain)
+                  UncertainCheckoutBanner(
+                    busy: _busy,
+                    onRetry: _complete,
+                    onDiscard: _discardUncertain,
+                  ),
+                if (_connection != null)
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: ConnectionIndicator(
+                      monitor: _connection!,
+                      uncertain: PosCartScope.of(context).checkoutUncertain,
+                    ),
                   ),
                 header,
                 const SizedBox(height: AppSpacing.lg),

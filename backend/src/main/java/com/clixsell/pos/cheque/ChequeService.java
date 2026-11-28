@@ -105,6 +105,13 @@ public class ChequeService {
         return db.queryForObject("SELECT cheque_id FROM cheques WHERE sale_id = ?", Long.class, saleId);
     }
 
+    /** Offline & Sync M1: {number, bank} of the cheque that paid this sale of the store, or null. */
+    public String[] numberAndBank(long storeId, long saleId) {
+        List<String[]> r = db.query("SELECT cheque_number, bank_name FROM cheques WHERE store_id = ? AND sale_id = ?",
+                (rs, i) -> new String[] {rs.getString(1), rs.getString(2)}, storeId, saleId);
+        return r.isEmpty() ? null : r.get(0);
+    }
+
     // ── returns of cheque sales ─────────────────────────────────────────────────────
 
     /** D6: only a Store Admin returns a cheque sale (checked before anything changes). */

@@ -70,6 +70,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                        // Offline & Sync M1: is the local backend up? No data, no login needed.
+                        .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
                         // Own password (Settings → Profile): admins only. Cashier passwords
                         // are set by their Store Admin (/api/store/cashiers/{id}/password).
                         .requestMatchers("/api/auth/me/password").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
@@ -121,7 +123,7 @@ public class SecurityConfig {
         CorsConfiguration cors = new CorsConfiguration();
         cors.setAllowedOriginPatterns(List.of("http://localhost:[*]", "http://127.0.0.1:[*]"));
         // The product export file name and count (the browser hides other response headers).
-        cors.setExposedHeaders(List.of("Content-Disposition", "X-Product-Count"));
+        cors.setExposedHeaders(List.of("Content-Disposition", "X-Product-Count", "Idempotent-Replay"));
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         cors.setAllowedHeaders(List.of("*"));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

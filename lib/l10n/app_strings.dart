@@ -457,6 +457,45 @@ class AppStrings {
       _t('No product with barcode $code', 'لا يوجد منتج بالباركود $code');
   String saleCompleted(String inv) =>
       _t('Sale $inv completed', 'تم إتمام البيع $inv');
+
+  // ── Offline & Sync M1: connection to the LOCAL store backend, uncertain checkouts ──
+  String get backendConnected => _t('Store server connected', 'متصل بخادم المتجر');
+  String get backendDisconnected => _t('Store server unreachable', 'خادم المتجر غير متاح');
+  String get backendChecking => _t('Checking the store server…', 'جارٍ فحص خادم المتجر…');
+  String get checkoutUncertainShort => _t('Checkout not confirmed', 'الدفع غير مؤكَّد');
+  String get checkoutUncertainTitle =>
+      _t('The sale was not confirmed', 'لم يتم تأكيد عملية البيع');
+  String get checkoutUncertainBody => _t(
+    'No answer came from the store server, so the sale MAY already be recorded. '
+        'Press "Retry checkout": the same sale is sent again and is never recorded twice.',
+    'لم يصل رد من خادم المتجر، لذلك قد تكون عملية البيع مسجّلة بالفعل. '
+        'اضغط "إعادة محاولة الدفع": تُرسَل عملية البيع نفسها مرة أخرى ولا تُسجَّل مرتين أبداً.',
+  );
+  String get retryCheckout => _t('Retry checkout', 'إعادة محاولة الدفع');
+  String get discardUncertain => _t('Discard this invoice', 'تجاهل هذه الفاتورة');
+  String get discardUncertainTitle => _t('Discard this invoice?', 'تجاهل هذه الفاتورة؟');
+  String get discardUncertainBody => _t(
+    'This sale may already be recorded on the store server. Discard it only after checking the '
+        'invoice list (or the receipt). Nothing is cancelled on the server.',
+    'قد تكون عملية البيع هذه مسجّلة بالفعل في خادم المتجر. لا تتجاهلها إلا بعد مراجعة قائمة الفواتير '
+        '(أو الإيصال). لا يُلغى أي شيء في الخادم.',
+  );
+  String get checkoutLocked => _t(
+    'Finish the pending checkout first (retry it, or discard it).',
+    'أكمل عملية الدفع المعلّقة أولاً (أعد المحاولة أو تجاهلها).',
+  );
+  String get stillNoAnswer => _t(
+    'Still no answer from the store server. The sale is NOT reported as failed: retry when it is back.',
+    'ما زال خادم المتجر لا يرد. لم تُعتبر عملية البيع فاشلة: أعد المحاولة عند عودته.',
+  );
+  String cartRestored(int lines) => _t(
+    'Your unfinished invoice was restored (products: $lines).',
+    'تمت استعادة الفاتورة غير المكتملة (المنتجات: $lines).',
+  );
+  String get cartRestoredMissing => _t(
+    'Some products of the restored invoice are no longer available and were left out.',
+    'بعض منتجات الفاتورة المستعادة لم تعد متاحة ولم تُضف.',
+  );
   String invoiceSuspended(String inv) =>
       _t('Invoice $inv was suspended', 'تم تعليق الفاتورة $inv');
   String invoiceResumed(String inv) =>
