@@ -117,11 +117,16 @@ public class SecurityConfig {
     /**
      * Allows the Flutter app running in Chrome (http://localhost:&lt;any port&gt;)
      * to call this API. Without this, the browser blocks the requests (CORS).
+     * Other devices of the store's network: only the exact origins listed in
+     * clixsell.cors.allowed-origins (validated by {@link LanOrigins}; empty by default).
      */
     @Bean
-    public CorsConfigurationSource corsConfigurationSource() {
+    public CorsConfigurationSource corsConfigurationSource(
+            @org.springframework.beans.factory.annotation.Value("${clixsell.cors.allowed-origins:}") String lanOrigins) {
         CorsConfiguration cors = new CorsConfiguration();
         cors.setAllowedOriginPatterns(List.of("http://localhost:[*]", "http://127.0.0.1:[*]"));
+        List<String> lan = LanOrigins.parse(lanOrigins);
+        if (!lan.isEmpty()) cors.setAllowedOrigins(lan);
         // The product export file name and count (the browser hides other response headers).
         cors.setExposedHeaders(List.of("Content-Disposition", "X-Product-Count", "Idempotent-Replay"));
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
