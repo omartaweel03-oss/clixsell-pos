@@ -68,7 +68,9 @@ public class AuthService {
         String password = request == null || request.password() == null ? "" : request.password();
         LocalDateTime now = LocalDateTime.now();
 
-        User user = users.findByUsernameIgnoreCase(username).orElse(null);
+        // V9: a username never contains '@' (see User.validateNewAccount), so the input is unambiguous
+        User user = (username.contains("@") ? users.findByEmail(User.normalizeEmail(username))
+                : users.findByUsernameIgnoreCase(username)).orElse(null);
         if (user == null) {
             passwordEncoder.matches(password, dummyHash);
             throw new LoginFailedException(Reason.INVALID_CREDENTIALS);

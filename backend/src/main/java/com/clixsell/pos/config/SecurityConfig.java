@@ -74,7 +74,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
                         // Own password (Settings → Profile): admins only. Cashier passwords
                         // are set by their Store Admin (/api/store/cashiers/{id}/password).
-                        .requestMatchers("/api/auth/me/password").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
+                        .requestMatchers("/api/auth/me/password", "/api/auth/me/email").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
                         .requestMatchers("/api/auth/me/security-status").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
                         .requestMatchers("/api/auth/**").authenticated()
                         .requestMatchers("/api/admin/**").hasRole("SYSTEM_ADMIN")

@@ -28,6 +28,7 @@ class AppUser {
     this.storeId,
     this.storeName,
     this.createdAt,
+    this.email,
   });
 
   factory AppUser.fromJson(Map<String, dynamic> json) => AppUser(
@@ -41,6 +42,7 @@ class AppUser {
     createdAt: json['createdAt'] == null
         ? null
         : DateTime.parse(json['createdAt'] as String),
+    email: json['email'] as String?,
   );
 
   final int userId;
@@ -51,4 +53,7 @@ class AppUser {
   final int? storeId;
   final String? storeName;
   final DateTime? createdAt;
+
+  /// Optional (V9): a second way to sign in. Stored in lower case.
+  final String? email;
 }

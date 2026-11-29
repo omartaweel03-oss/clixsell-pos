@@ -232,6 +232,22 @@ class AppStrings {
     'نظام نقاط بيع ذكي للمشاريع الصغيرة والمتوسطة',
   );
   String get usernameLabel => _t('Username', 'اسم المستخدم');
+  String get loginIdLabel =>
+      _t('Username or email', 'اسم المستخدم أو البريد الإلكتروني');
+  String get emailOptionalLabel =>
+      _t('Email (optional)', 'البريد الإلكتروني (اختياري)');
+  String get emailHelper => _t(
+    'Optional. Can be used instead of the username to sign in.',
+    'اختياري. يمكن استخدامه بدل اسم المستخدم لتسجيل الدخول.',
+  );
+  String get vEmailInvalid => _t(
+    'Enter a valid email address, or leave it empty',
+    'أدخل بريداً إلكترونياً صحيحاً، أو اتركه فارغاً',
+  );
+  String get emailTaken => _t(
+    'This email address is already used by another account',
+    'هذا البريد الإلكتروني مستخدم لحساب آخر',
+  );
   String get passwordLabel => _t('Password', 'كلمة المرور');
   String get loginButton => _t('Log in', 'دخول');
   String get showPassword => _t('Show password', 'إظهار كلمة المرور');
@@ -459,10 +475,14 @@ class AppStrings {
       _t('Sale $inv completed', 'تم إتمام البيع $inv');
 
   // ── Offline & Sync M1: connection to the LOCAL store backend, uncertain checkouts ──
-  String get backendConnected => _t('Store server connected', 'متصل بخادم المتجر');
-  String get backendDisconnected => _t('Store server unreachable', 'خادم المتجر غير متاح');
-  String get backendChecking => _t('Checking the store server…', 'جارٍ فحص خادم المتجر…');
-  String get checkoutUncertainShort => _t('Checkout not confirmed', 'الدفع غير مؤكَّد');
+  String get backendConnected =>
+      _t('Store server connected', 'متصل بخادم المتجر');
+  String get backendDisconnected =>
+      _t('Store server unreachable', 'خادم المتجر غير متاح');
+  String get backendChecking =>
+      _t('Checking the store server…', 'جارٍ فحص خادم المتجر…');
+  String get checkoutUncertainShort =>
+      _t('Checkout not confirmed', 'الدفع غير مؤكَّد');
   String get checkoutUncertainTitle =>
       _t('The sale was not confirmed', 'لم يتم تأكيد عملية البيع');
   String get checkoutUncertainBody => _t(
@@ -472,8 +492,10 @@ class AppStrings {
         'اضغط "إعادة محاولة الدفع": تُرسَل عملية البيع نفسها مرة أخرى ولا تُسجَّل مرتين أبداً.',
   );
   String get retryCheckout => _t('Retry checkout', 'إعادة محاولة الدفع');
-  String get discardUncertain => _t('Discard this invoice', 'تجاهل هذه الفاتورة');
-  String get discardUncertainTitle => _t('Discard this invoice?', 'تجاهل هذه الفاتورة؟');
+  String get discardUncertain =>
+      _t('Discard this invoice', 'تجاهل هذه الفاتورة');
+  String get discardUncertainTitle =>
+      _t('Discard this invoice?', 'تجاهل هذه الفاتورة؟');
   String get discardUncertainBody => _t(
     'This sale may already be recorded on the store server. Discard it only after checking the '
         'invoice list (or the receipt). Nothing is cancelled on the server.',
