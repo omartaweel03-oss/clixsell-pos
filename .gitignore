@@ -54,3 +54,7 @@ backend/*.db
 # Database backups (Settings → Backup): never in Git
 backend/backups/
 **/backups/*.db
+# receipt link secret (A6) and its test copy: never in Git
+backend/receipt-link.key
+backend/test-receipt/
+*.key

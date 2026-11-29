@@ -11,6 +11,27 @@ abstract class UrlOpener {
   Future<bool> open(String url);
 }
 
+/// A6: opens the receipt page for printing in the browser. Only http(s) pages under /r/ of the
+/// API's own server are accepted (defence in depth: the address comes from that server).
+Future<bool> openReceiptPage(String url, {required String apiBaseUrl}) async {
+  final uri = Uri.tryParse(url);
+  final api = Uri.tryParse(apiBaseUrl);
+  if (uri == null ||
+      api == null ||
+      !(uri.scheme == 'http' || uri.scheme == 'https') ||
+      uri.scheme != api.scheme ||
+      uri.host != api.host ||
+      uri.port != api.port ||
+      !uri.path.startsWith('/r/')) {
+    return false;
+  }
+  try {
+    return await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {
+    return false;
+  }
+}
+
 class LauncherUrlOpener implements UrlOpener {
   const LauncherUrlOpener();
 

@@ -6,6 +6,7 @@ import '../../models/product_category.dart';
 import '../../models/sale.dart';
 import '../../services/api_http.dart';
 import '../../services/sales_api_client.dart';
+import '../../services/url_opener.dart' show openReceiptPage;
 import '../../services/health_api_client.dart';
 import '../../services/purchase_api_client.dart' show newClientId;
 import '../../state/connection_monitor.dart';
@@ -356,7 +357,12 @@ class _PosPageState extends State<PosPage> {
       if (!mounted) return;
       await showDialog<void>(
         context: context,
-        builder: (_) => ReceiptDialog(sale: sale),
+        builder: (_) => ReceiptDialog(
+          sale: sale,
+          receiptUrl: () => widget.api.receiptPageUrl(sale.saleId),
+          open: (url) =>
+              openReceiptPage(url, apiBaseUrl: widget.api.apiBaseUrl),
+        ),
       );
     } on ApiException catch (e) {
       if (e.isNetworkError) {
