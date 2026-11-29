@@ -243,6 +243,18 @@ class FakeProductBackend {
     return _error(404, 'NOT_FOUND', 'Unknown Guardian path');
   }
 
+  /// GET /api/sync/status answer (role, storeId → body). Default: no central server set up, 3 records waiting.
+  Map<String, dynamic> Function(String role, int? storeId) syncStatus =
+      (role, storeId) => {
+        'configured': false,
+        'synced': false,
+        'events': {'pending': 3, 'sent': 0, 'acked': 0, 'quarantined': 0},
+        'lastSuccessAt': null,
+        'lastErrorCode': null,
+        'consecutiveFailures': 0,
+        'blockedAt': null,
+      };
+
   // ── Seeding helpers ────────────────────────────────────────────────────
 
   int addStore(String name, {String? address, bool active = true}) {
@@ -354,7 +366,9 @@ class FakeProductBackend {
 
     if (path == '/api/auth/login' && method == 'POST') return _login(body());
     if (path == '/api/health' && method == 'GET') {
-      return healthy ? _json(200, {'status': 'UP'}) : _json(503, {'status': 'DOWN'});
+      return healthy
+          ? _json(200, {'status': 'UP'})
+          : _json(503, {'status': 'DOWN'});
     }
     if (path == '/api/sales' && method == 'POST' && dropSalesBeforeServer > 0) {
       dropSalesBeforeServer--;
@@ -385,6 +399,11 @@ class FakeProductBackend {
     if (path == '/api/auth/me/password' && method == 'PUT') {
       if (role == 'CASHIER') return _forbidden();
       return _changeOwnPassword(user, _token(request)!, body());
+    }
+    // Central synchronization status: administrators only; a Store Admin sees own store's records.
+    if (path == '/api/sync/status' && method == 'GET') {
+      if (role == 'CASHIER') return _forbidden();
+      return _json(200, syncStatus(role, storeId));
     }
     // Own store's settings (Settings → Taxes / General): Store Admin only.
     if (path == '/api/store/settings' && method == 'PUT') {
@@ -428,7 +447,11 @@ class FakeProductBackend {
       if (role == 'SYSTEM_ADMIN') return _forbidden();
       return _json(200, [
         for (var i = 0; i < favoriteIds.length; i++)
-          {'productId': favoriteIds[i], 'name': 'p${favoriteIds[i]}', 'position': i},
+          {
+            'productId': favoriteIds[i],
+            'name': 'p${favoriteIds[i]}',
+            'position': i,
+          },
       ]);
     }
     // POS: sales and returns (Store Admin and Cashier, own store)
@@ -938,7 +961,10 @@ class FakeProductBackend {
           'status': 409,
           'code': 'DRAWER_INSUFFICIENT',
           'message': 'The drawer does not have enough cash for this refund',
-          'fieldErrors': {'available': refuse.available, 'required': refuse.required},
+          'fieldErrors': {
+            'available': refuse.available,
+            'required': refuse.required,
+          },
         });
       }
       return _return(user, storeId, b);
@@ -980,18 +1006,33 @@ class FakeProductBackend {
       // Offline & Sync M1: the same request id in the same store returns the sale it completed
       final key = complete ? b['clientRequestId'] as String? : null;
       if (key != null) {
-        final done = sales.where((x) => x['storeId'] == storeId && x['clientRequestId'] == key).firstOrNull;
+        final done = sales
+            .where(
+              (x) => x['storeId'] == storeId && x['clientRequestId'] == key,
+            )
+            .firstOrNull;
         if (done != null) {
-          final same = jsonEncode(_lineKey(b['items'] as List)) == jsonEncode(done['_lineKey']) &&
+          final same =
+              jsonEncode(_lineKey(b['items'] as List)) ==
+                  jsonEncode(done['_lineKey']) &&
               b['paymentMethod'] == done['paymentMethod'];
-          if (!same) return _error(409, 'REQUEST_KEY_USED', 'This request id was already used for a different sale');
+          if (!same) {
+            return _error(
+              409,
+              'REQUEST_KEY_USED',
+              'This request id was already used for a different sale',
+            );
+          }
           // as the real server: the cash amount is not stored; the change is worked out again from this request
           final received = b['cashReceived'] as num?;
           return _json(200, {
             ...done,
             if (received != null) 'cashReceived': received.toDouble(),
             if (received != null)
-              'changeDue': ((received * 100).round() - ((done['total'] as double) * 100).round()) / 100,
+              'changeDue':
+                  ((received * 100).round() -
+                      ((done['total'] as double) * 100).round()) /
+                  100,
           });
         }
       }
@@ -1025,7 +1066,11 @@ class FakeProductBackend {
       final k = '${x['productId']}/${x['packageId']}';
       m[k] = (m[k] ?? 0) + (x['quantity'] as num).toInt();
     }
-    return [for (final e in (m.entries.toList()..sort((a, b) => a.key.compareTo(b.key)))) '${e.key}=${e.value}'];
+    return [
+      for (final e
+          in (m.entries.toList()..sort((a, b) => a.key.compareTo(b.key))))
+        '${e.key}=${e.value}',
+    ];
   }
 
   http.Response _saveSale(

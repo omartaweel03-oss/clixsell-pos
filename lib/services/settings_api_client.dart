@@ -1,5 +1,6 @@
 import '../models/backup_info.dart';
 import '../models/store_info.dart';
+import '../models/sync_status.dart';
 import 'api_http.dart';
 
 /// Settings screen (report Figure 3.9) → backend. The backend decides who may
@@ -13,6 +14,7 @@ import 'api_http.dart';
 /// | demoPasswordInUse   | GET  /api/auth/me/security-status | System Admin, Store Admin |
 /// | listBackups         | GET  /api/admin/backups    | System Admin             |
 /// | createBackup        | POST /api/admin/backups    | System Admin             |
+/// | syncStatus          | GET  /api/sync/status      | System Admin, Store Admin|
 class SettingsApiClient {
   SettingsApiClient(this._http);
 
@@ -65,5 +67,10 @@ class SettingsApiClient {
 
   Future<BackupInfo> createBackup() async => BackupInfo.fromJson(
     await _http.post('/admin/backups') as Map<String, dynamic>,
+  );
+
+  /// Central synchronization status (Store Admin: own store; System Admin: all).
+  Future<SyncStatus> syncStatus() async => SyncStatus.fromJson(
+    await _http.get('/sync/status') as Map<String, dynamic>,
   );
 }
