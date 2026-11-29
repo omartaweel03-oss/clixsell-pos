@@ -108,6 +108,8 @@ class SalesApiClient {
 
   final ApiHttp _http;
 
+  String get apiBaseUrl => _http.baseUrl;
+
   /// Sends EXACTLY this checkout body (Offline & Sync M1): a retry repeats the first attempt
   /// byte for byte, request id included, so the backend returns the sale it already completed.
   Future<Sale> completeSaleBody(Map<String, dynamic> body) async => Sale.fromJson(
@@ -131,6 +133,15 @@ class SalesApiClient {
       (await _http.get('/sales/suspended') as List<dynamic>)
           .map((e) => Sale.fromJson(e as Map<String, dynamic>))
           .toList();
+
+  /// A6: the full address of the customer's read-only receipt page for this completed sale
+  /// (GET /api/sales/{id}/receipt-link answers only its path; the page is served by the same server).
+  Future<String> receiptPageUrl(int saleId) async {
+    final body =
+        await _http.get('/sales/$saleId/receipt-link') as Map<String, dynamic>;
+    final base = _http.baseUrl.replaceFirst(RegExp(r'/api/?$'), '');
+    return '$base${body['path']}';
+  }
 
   Future<Sale> getSale(int saleId) async =>
       Sale.fromJson(await _http.get('/sales/$saleId') as Map<String, dynamic>);

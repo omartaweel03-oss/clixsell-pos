@@ -441,6 +441,15 @@ class AppStrings {
   String get payBank => _t('Bank transfer', 'تحويل بنكي');
   String get completeSale => _t('Complete Sale', 'إتمام البيع');
   String get newInvoice => _t('New Invoice', 'فاتورة جديدة');
+  String get printReceipt => _t('Print receipt', 'طباعة الإيصال');
+  String get receiptOpenManually => _t(
+    'The receipt page could not be opened here. Open this link in a browser to print it:',
+    'تعذّر فتح صفحة الإيصال هنا. افتح هذا الرابط في المتصفح لطباعته:',
+  );
+  String get receiptLinkFailed => _t(
+    'The receipt page is not available right now. Try again.',
+    'صفحة الإيصال غير متاحة الآن. حاول مرة أخرى.',
+  );
   String get suspendInvoice => _t('Suspend Invoice', 'تعليق الفاتورة');
   String get suspendedInvoices => _t('Suspended', 'المعلقة');
   String get returnLabel => _t('Return', 'مرتجع');

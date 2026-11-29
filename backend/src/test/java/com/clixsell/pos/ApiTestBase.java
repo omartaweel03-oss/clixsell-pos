@@ -31,6 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "clixsell.system-admin.username=sysadmin",
         "clixsell.demo-data=false",
         "clixsell.backup.dir=test-backups",
+        "clixsell.receipt.link-key-file=test-receipt/receipt-link.key",
         "clixsell.system-admin.password=" + ApiTestBase.SYSADMIN_PASSWORD
 })
 @AutoConfigureMockMvc

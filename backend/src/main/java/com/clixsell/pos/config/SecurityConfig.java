@@ -72,6 +72,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
                         // Offline & Sync M1: is the local backend up? No data, no login needed.
                         .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
+                        // A6: the customer's read-only receipt page (an unguessable link; rate-limited)
+                        .requestMatchers(HttpMethod.GET, "/r/*").permitAll()
                         // Own password (Settings → Profile): admins only. Cashier passwords
                         // are set by their Store Admin (/api/store/cashiers/{id}/password).
                         .requestMatchers("/api/auth/me/password").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
