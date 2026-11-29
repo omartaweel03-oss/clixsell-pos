@@ -1,3 +1,5 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_strings.dart';
@@ -516,10 +518,29 @@ class LanguageDialog extends StatelessWidget {
 
 /// Creates a checked backup on the server and lists the backups. No restore
 /// here: restoring is manual (shown in the dialog and the documentation).
+/// Saves a downloaded backup file (desktop: save dialog; web: browser download).
+typedef BackupSaver = Future<bool> Function(String fileName, Uint8List bytes);
+
+Future<bool> saveBackupWithPicker(String fileName, Uint8List bytes) async {
+  final path = await FilePicker.saveFile(
+    fileName: fileName,
+    bytes: bytes,
+    mimeType: 'application/octet-stream',
+  );
+  return kIsWeb || path != null;
+}
+
 class BackupDialog extends StatefulWidget {
-  const BackupDialog({super.key, required this.api});
+  const BackupDialog({
+    super.key,
+    required this.api,
+    this.save = saveBackupWithPicker,
+  });
 
   final SettingsApiClient api;
+
+  /// M5.3: where a downloaded backup goes (replaceable in tests).
+  final BackupSaver save;
 
   @override
   State<BackupDialog> createState() => _BackupDialogState();
@@ -529,6 +550,18 @@ class _BackupDialogState extends State<BackupDialog> {
   BackupList? _list;
   BackupInfo? _created;
   String? _error;
+
+  Future<void> _download(String name) async {
+    final s = AppStrings.of(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final bytes = await widget.api.downloadBackup(name);
+      final saved = await widget.save(name, bytes);
+      if (saved) messenger?.showSnackBar(SnackBar(content: Text(s.backupDownloaded(name))));
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = s.requestFailed(e.message));
+    }
+  }
   bool _busy = false;
 
   @override
@@ -658,6 +691,7 @@ class _BackupDialogState extends State<BackupDialog> {
                       0: FlexColumnWidth(3),
                       1: FlexColumnWidth(2.2),
                       2: FlexColumnWidth(1),
+                      3: FixedColumnWidth(44),
                     },
                     children: [
                       TableRow(
@@ -669,6 +703,7 @@ class _BackupDialogState extends State<BackupDialog> {
                             s.colBackupFile,
                             s.colBackupDate,
                             s.colBackupSize,
+                            '',
                           ])
                             Padding(
                               padding: const EdgeInsets.all(6),
@@ -704,6 +739,12 @@ class _BackupDialogState extends State<BackupDialog> {
                                   style: const TextStyle(fontSize: 12.5),
                                 ),
                               ),
+                            IconButton(
+                              key: ValueKey('backupDownload-${b.fileName}'),
+                              tooltip: s.downloadBackup,
+                              icon: const Icon(Icons.download_rounded, size: 20),
+                              onPressed: () => _download(b.fileName),
+                            ),
                           ],
                         ),
                     ],

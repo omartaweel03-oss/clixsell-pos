@@ -64,3 +64,5 @@ backend/test-sync/
 *.key
 # Central sync service (central/) build output
 central/target/
+# the running server's lock file (M5.3)
+*.server-lock

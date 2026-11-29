@@ -1126,11 +1126,20 @@ class AppStrings {
   String get restoreTitle =>
       _t('How to restore (manual)', 'طريقة الاستعادة (يدوية)');
   String get restoreSteps => _t(
-    '\n1. Stop the backend.\n2. Keep a copy of the current clixsell.db.\n'
-        '3. Copy the backup file over clixsell.db.\n4. Start the backend.',
-    '\n1. أوقف السيرفر.\n2. احتفظ بنسخة من ملف clixsell.db الحالي.\n'
-        '3. انسخ ملف النسخة الاحتياطية مكان clixsell.db.\n4. شغّل السيرفر.',
+    '\n1. Stop the backend.\n2. Run: java -jar clixsell-backend.jar restore '
+        '--database clixsell.db --backup <backup file> (it shows what it will do), '
+        'then the same with --yes.\n3. The current database is kept as '
+        'clixsell-before-restore-<time>.db.\n4. Start the backend. Central '
+        'synchronization stays off (new epoch) until it is enabled again.',
+    '\n1. أوقف السيرفر.\n2. شغّل: java -jar clixsell-backend.jar restore '
+        '--database clixsell.db --backup <ملف النسخة> (يعرض ما سيفعله)، ثم '
+        'الأمر نفسه مع --yes.\n3. تُحفظ القاعدة الحالية باسم '
+        'clixsell-before-restore-<الوقت>.db.\n4. شغّل السيرفر. تبقى المزامنة '
+        'المركزية متوقفة (حقبة جديدة) حتى يعاد تفعيلها.',
   );
+  String get downloadBackup => _t('Download', 'تنزيل');
+  String backupDownloaded(String name) =>
+      _t('Backup $name downloaded', 'نُزّلت النسخة $name');
 
   // ── Product Details (report Figure 3.4) ──────────────────────────────────
   String get navProductDetails => _t('Product Details', 'تفاصيل المنتج');
