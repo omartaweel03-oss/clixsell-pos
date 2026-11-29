@@ -1006,12 +1006,13 @@ class FakeProductBackend {
               jsonEncode(_lineKey(b['items'] as List)) ==
                   jsonEncode(done['_lineKey']) &&
               b['paymentMethod'] == done['paymentMethod'];
-          if (!same)
+          if (!same) {
             return _error(
               409,
               'REQUEST_KEY_USED',
               'This request id was already used for a different sale',
             );
+          }
           // as the real server: the cash amount is not stored; the change is worked out again from this request
           final received = b['cashReceived'] as num?;
           return _json(200, {
