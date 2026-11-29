@@ -124,6 +124,19 @@ public class RestoreToolTest {
         }
     }
 
+    /** Integration guard: the tool's newest known schema is the newest migration this program ships. */
+    @Test
+    void latestSchemaMatchesTheNewestMigrationOnTheClasspath() throws Exception {
+        int max = 0;
+        for (org.springframework.core.io.Resource r : new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+                .getResources("classpath*:db/migration/V*")) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("^V(\\d+)__").matcher(String.valueOf(r.getFilename()));
+            if (m.find()) max = Math.max(max, Integer.parseInt(m.group(1)));
+        }
+        assertThat(max).isGreaterThanOrEqualTo(9);
+        assertThat(RestoreTool.LATEST_SCHEMA).isEqualTo(max);
+    }
+
     /** Regression: an IDLE running server holds no SQLite lock; its server lock file must stop the restore. */
     @Test
     void refusedWhileAServerHoldsTheServerLock_evenWhenIdle() throws Exception {
