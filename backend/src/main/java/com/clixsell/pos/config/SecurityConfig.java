@@ -78,6 +78,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/me/security-status").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
                         .requestMatchers("/api/auth/**").authenticated()
                         .requestMatchers("/api/admin/**").hasRole("SYSTEM_ADMIN")
+                        // Phase 2/3: synchronisation status (Store Admin: own store; System Admin: all)
+                        .requestMatchers("/api/sync/**").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
                         .requestMatchers("/api/store/cashiers", "/api/store/cashiers/**").hasRole("STORE_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/store").hasAnyRole("STORE_ADMIN", "CASHIER")
                         // Store settings (tax, discount, address, phone): own store's Store Admin.

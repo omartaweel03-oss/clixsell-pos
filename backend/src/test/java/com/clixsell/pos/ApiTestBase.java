@@ -91,6 +91,13 @@ public abstract class ApiTestBase {
             c.setAutoCommit(false);
             try (java.sql.Statement s = c.createStatement()) {
                 s.execute("PRAGMA defer_foreign_keys = ON");
+                // V8 sync tables first (they reference stores); the installation row and sync_state stay, reset
+                for (String table : List.of("sync_attempt_log", "sync_outbox", "sync_baseline")) {
+                    s.executeUpdate("DELETE FROM " + table);
+                }
+                s.executeUpdate("DELETE FROM sqlite_sequence WHERE name IN ('sync_outbox', 'sync_attempt_log')");
+                s.executeUpdate("UPDATE sync_state SET last_acked_outbox_id = 0, last_success_at = NULL, last_attempt_at = NULL, "
+                        + "last_error_code = NULL, last_error = NULL, consecutive_failures = 0, blocked_outbox_id = NULL");
                 for (String table : List.of("cash_movements", "cheque_refunds", "cheque_events", "cheques",
                         "purchase_order_events", "purchase_order_items", "purchase_orders", "activity_log",
                         "user_sessions", "returns", "payments", "receipts", "sale_items", "sales", "cash_shifts",

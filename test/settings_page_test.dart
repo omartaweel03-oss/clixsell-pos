@@ -526,6 +526,93 @@ void main() {
     );
   });
 
+  testWidgets(
+    'sync status: not set up is never shown as synchronized; records kept',
+    (tester) async {
+      await _open(tester, _backend());
+      await tester.ensureVisible(find.byKey(const Key('syncStatusPanel')));
+      expect(find.byKey(const Key('syncState-notConfigured')), findsOneWidget);
+      expect(find.byKey(const Key('syncState-synced')), findsNothing);
+      expect(
+        _in('syncStatusPanel', 'Waiting 3 · Sent 0 · Confirmed 0'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('3 records are kept ready'), findsOneWidget);
+    },
+  );
+
+  testWidgets('sync status: every state, Store Admin sees own store only', (
+    tester,
+  ) async {
+    final b = _backend();
+    final seen = <String>[];
+    var answer = <String, dynamic>{};
+    b.syncStatus = (role, storeId) {
+      seen.add('$role $storeId');
+      return answer;
+    };
+    Map<String, dynamic> st({
+      bool configured = true,
+      bool synced = false,
+      int pending = 0,
+      int sent = 0,
+      int acked = 10,
+      int quarantined = 0,
+      String? error,
+      Map<String, dynamic>? blocked,
+    }) => {
+      'configured': configured,
+      'synced': synced,
+      'events': {
+        'pending': pending,
+        'sent': sent,
+        'acked': acked,
+        'quarantined': quarantined,
+      },
+      'lastSuccessAt': '2026-11-29T09:00:00Z',
+      'lastErrorCode': error,
+      'consecutiveFailures': error == null ? 0 : 2,
+      'blockedAt': blocked,
+    };
+    answer = st(synced: true);
+    await _open(tester, b);
+    expect(seen.last, 'STORE_ADMIN 1');
+    expect(find.byKey(const Key('syncState-synced')), findsOneWidget);
+    Future<void> again(Map<String, dynamic> next, String state) async {
+      answer = next;
+      await _tap(tester, 'syncStatusRefresh');
+      expect(
+        find.byKey(Key('syncState-$state')),
+        findsOneWidget,
+        reason: state,
+      );
+    }
+
+    await again(st(pending: 4), 'pending');
+    expect(find.textContaining('4 records are waiting'), findsOneWidget);
+    await again(st(pending: 4, error: 'NETWORK'), 'error');
+    expect(find.textContaining('last error: NETWORK'), findsOneWidget);
+    await again(
+      st(pending: 2, blocked: {'outboxId': 7, 'ownStore': false}),
+      'blocked',
+    );
+    expect(find.textContaining('another store'), findsOneWidget);
+    await again(st(quarantined: 1), 'quarantined');
+    // even with "synced" true from an old answer, a held record wins
+    await again(st(synced: true, quarantined: 1), 'quarantined');
+  });
+
+  testWidgets('sync status: unreadable status is said plainly (Arabic)', (
+    tester,
+  ) async {
+    final b = _backend()..syncStatus = (r, s) => throw StateError('x');
+    await _open(tester, b, locale: const Locale('ar'));
+    expect(find.byKey(const Key('syncState-unavailable')), findsOneWidget);
+    expect(find.text('الحالة غير متاحة'), findsOneWidget);
+    expect(find.text('المزامنة المركزية'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final size in const [
     Size(1440, 1000),
     Size(1024, 768),
