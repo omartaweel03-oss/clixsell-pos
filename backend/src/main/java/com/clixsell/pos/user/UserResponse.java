@@ -13,7 +13,8 @@ public record UserResponse(
         Long storeId,
         String storeName,
         AccountStatus status,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        String email
 ) {
     public static UserResponse from(User u) {
         return new UserResponse(
@@ -24,6 +25,7 @@ public record UserResponse(
                 u.getStore() == null ? null : u.getStore().getStoreId(),
                 u.getStore() == null ? null : u.getStore().getName(),
                 u.getStatus(),
-                u.getCreatedAt());
+                u.getCreatedAt(),
+                u.getEmail());
     }
 }

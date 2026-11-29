@@ -68,6 +68,12 @@ public class CashierController {
         return staff.setStatus(admin.requireStoreId(), Role.CASHIER, id, request.status());
     }
 
+    @PutMapping("/{id}/email")
+    public UserResponse setEmail(@AuthenticationPrincipal CurrentUser admin, @PathVariable long id,
+                                 @RequestBody EmailRequest request) {
+        return staff.setEmail(admin.requireStoreId(), Role.CASHIER, id, request.email());
+    }
+
     @PutMapping("/{id}/password")
     public UserResponse resetPassword(@AuthenticationPrincipal CurrentUser admin, @PathVariable long id,
                                       @RequestBody PasswordResetRequest request) {

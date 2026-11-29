@@ -523,7 +523,12 @@ class FakeProductBackend {
   }
 
   http.Response _login(Map<String, dynamic> body) {
-    final username = (body['username'] as String? ?? '').trim().toLowerCase();
+    var username = (body['username'] as String? ?? '').trim().toLowerCase();
+    // V9: an e-mail signs in like its username
+    if (username.contains('@')) {
+      final byMail = users.where((u) => u['email'] == username).firstOrNull;
+      username = byMail == null ? '' : byMail['username'] as String;
+    }
     final user = userByName(username);
     if (user == null || _passwords[username] != body['password']) {
       return _error(401, 'INVALID_CREDENTIALS', 'Invalid username or password');
@@ -768,6 +773,17 @@ class FakeProductBackend {
           'password': demoPasswordMessage,
         });
       }
+      final email = (b['email'] as String?)?.trim().toLowerCase();
+      if (email != null &&
+          email.isNotEmpty &&
+          users.any((u) => u['email'] == email)) {
+        return _error(
+          409,
+          'DUPLICATE_EMAIL',
+          'This e-mail address is already used',
+          {'email': 'This e-mail address is already used by another account'},
+        );
+      }
       if (userByName(username) != null) {
         return _error(
           409,
@@ -783,6 +799,9 @@ class FakeProductBackend {
         storeId,
         fullName: (b['fullName'] as String).trim(),
       );
+      if (email != null && email.isNotEmpty) {
+        _find(users, 'userId', id)!['email'] = email;
+      }
       return _json(201, _userJson(_find(users, 'userId', id)!));
     }
     final m = RegExp(r'^/(\d+)/(status|password)$').firstMatch(rest);

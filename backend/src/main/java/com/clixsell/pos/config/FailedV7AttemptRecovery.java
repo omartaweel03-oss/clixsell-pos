@@ -31,6 +31,7 @@ public class FailedV7AttemptRecovery {
         return flyway -> {
             clearRolledBackAttempt(flyway);
             clearRolledBackV8Attempt(flyway);
+            clearRolledBackV9Attempt(flyway);
             flyway.migrate();
         };
     }
@@ -66,6 +67,23 @@ public class FailedV7AttemptRecovery {
             }
         } catch (Exception e) {
             throw new IllegalStateException("Could not check the schema history for a failed V8 attempt: " + e.getMessage(), e);
+        }
+    }
+
+    /** Same rule for V9: only a failed V9 row, only when no e-mail column or index exists. @return true when removed */
+    public static boolean clearRolledBackV9Attempt(Flyway flyway) {
+        String table = flyway.getConfiguration().getTable();
+        try (Connection c = flyway.getConfiguration().getDataSource().getConnection()) {
+            if (!db.migration.V9__user_email.failedAttemptLeftNoChanges(c, table)) return false;
+            try (PreparedStatement s = c.prepareStatement(
+                    "DELETE FROM \"" + table.replace("\"", "\"\"") + "\" WHERE version = '9' AND success = 0")) {
+                int n = s.executeUpdate();
+                log.warn("A failed V9 migration attempt was rolled back completely (no V9 change in the database); "
+                        + "removed its failed history entry ({} row) so V9 can run again with a new backup", n);
+                return n > 0;
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not check the schema history for a failed V9 attempt: " + e.getMessage(), e);
         }
     }
 }

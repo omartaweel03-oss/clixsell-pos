@@ -78,6 +78,10 @@ public class User {
     @Convert(converter = LocalDateTimeTextConverter.class)
     private LocalDateTime createdAt;
 
+    /** V9: optional, unique when present, stored in lower case; a second way to sign in. */
+    @Column(name = "email")
+    private String email;
+
     /** Required by JPA. Use {@link #create}. */
     protected User() {
     }
@@ -130,6 +134,30 @@ public class User {
         if (password.length() < MIN_PASSWORD_LENGTH) return "Password must be at least " + MIN_PASSWORD_LENGTH + " characters";
         if (password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) return "Password is too long";
         return null;
+    }
+
+    /** E-mail addresses are case-insensitive: trimmed and stored in lower case; blank = none. */
+    public static String normalizeEmail(String email) {
+        if (email == null) return null;
+        String e = email.trim().toLowerCase();
+        return e.isEmpty() ? null : e;
+    }
+
+    /** @throws ValidationException when a given e-mail is not a plausible address (it is optional). */
+    public static void validateEmail(String email) {
+        String e = normalizeEmail(email);
+        if (e == null) return;
+        if (e.length() < 6 || e.length() > 254 || !e.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) {
+            throw new ValidationException(Map.of("email", "Enter a valid e-mail address, or leave it empty"));
+        }
+    }
+
+    public String getEmail() {
+        return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = normalizeEmail(email);
     }
 
     /** Usernames are case-insensitive and stored in lower case. */
