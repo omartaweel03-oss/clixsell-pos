@@ -111,6 +111,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/favorites").hasRole("STORE_ADMIN")
                         // Cheques (feature 9): Store Admin only.
                         .requestMatchers("/api/cheques", "/api/cheques/**", "/api/cheque-refunds/**").hasRole("STORE_ADMIN")
+                        // Foreign cash rates (V10): store users read today's rates; everything else is the Store Admin's.
+                        .requestMatchers(HttpMethod.GET, "/api/fx/rates").hasAnyRole("STORE_ADMIN", "CASHIER")
+                        .requestMatchers("/api/fx", "/api/fx/**").hasRole("STORE_ADMIN")
                         // Cash drawers and shifts (V7): store users; admin-only actions are checked by ShiftService.
                         .requestMatchers("/api/drawers", "/api/drawers/**", "/api/shifts", "/api/shifts/**")
                         .hasAnyRole("STORE_ADMIN", "CASHIER")
