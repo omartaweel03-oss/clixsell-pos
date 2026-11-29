@@ -55,3 +55,14 @@ Helpers: `dbq.py` (read-only queries of the disposable database), `safety.py`, `
 `build/web/.clixsell_web_stamp` holds the fingerprint of the CURRENT sources (`web_stamp.sh`: the
 content of every file in lib/, web/ and assets/ plus pubspec.yaml / pubspec.lock — not file times). Build with
 `tools/e2e/build_web.sh`, which writes that stamp, the commit and the Flutter version.
+
+
+## Central synchronization end to end (Offline & Sync M4.1 / M4.2)
+
+`tools/e2e/sync_check.py <store jar> <central jar> [--chaos]` runs the real store server (its own temp folder),
+the real central service and a disposable PostgreSQL 16 cluster (`tools/central/pg_disposable.sh`), then removes
+both. Scenarios: baseline + two stores in one installation with an unregistered store (stream stops, visible,
+nothing skipped), interleaved live work, lost acknowledgment through a dropping proxy, central outage while
+selling, store server killed -9, key revocation and rotation, and with `--chaos` six random -9 kills of either
+side during uploads. Each ends with a full match (ids, hashes, stores, order), financial records = one-time
+events, and identical per-store totals of sales, payments and returns. Ports: store 8180, central 8095, proxy 8196.
