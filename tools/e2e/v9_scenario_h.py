@@ -137,7 +137,12 @@ for i, src in enumerate(SOURCES):
           c.execute('SELECT COUNT(*) FROM flyway_schema_history WHERE success=0').fetchone()[0] == 0)
     after = rehash(bdb, before)
     changed = [t for t in before if before[t][:3] != after[t][:3]]
-    check(f'{tag}: every pre-existing row and column byte-identical after V9 ({len(before)} tables)', not changed, changed)
+    # The V8 control copy (A) served the same requests. A table may differ only where the application itself changed
+    # it on BOTH sides in the same way (e.g. a login deletes expired sessions), never because of V9.
+    control = rehash(os.path.join(a, 'e2e.db'), before)
+    unexplained = [t for t in changed if control[t][:3] != after[t][:3]]
+    check(f'{tag}: every pre-existing row and column identical after V9, or changed exactly as on the V8 control '
+          f'({len(before)} tables; same-as-control: {changed})', not unexplained, unexplained)
     newt = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")} - set(before) - {'flyway_schema_history', 'sqlite_sequence'}
     check(f'{tag}: no new table; users gained only the empty email column and its unique index', not newt
           and [r[1] for r in c.execute('PRAGMA table_info(users)')][-1] == 'email'
