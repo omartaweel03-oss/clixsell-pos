@@ -54,3 +54,9 @@ backend/*.db
 # Database backups (Settings → Backup): never in Git
 backend/backups/
 **/backups/*.db
+# test backups folder and the uploader test's throwaway key (never commit any key file)
+backend/test-backups/
+backend/test-sync/
+*.key
+# Central sync service (central/) build output
+central/target/

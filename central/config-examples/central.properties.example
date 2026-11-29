@@ -1,0 +1,9 @@
+# Example only — central service settings (pass with --spring.config.additional-location=file:central.properties).
+# Never commit real passwords; give them as environment variables.
+server.address=127.0.0.1
+server.port=8090
+spring.datasource.url=jdbc:postgresql://127.0.0.1:5432/clixsell_central
+spring.datasource.username=clixsell_central
+# spring.datasource.password is read from CLIXSELL_PG_PASSWORD
+clixsell.central.window-seconds=300
+# A real deployment terminates TLS in front of the service (reverse proxy) — not set up here (approval A3-b).

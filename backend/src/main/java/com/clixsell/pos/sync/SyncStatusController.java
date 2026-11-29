@@ -20,9 +20,11 @@ import java.util.Map;
 public class SyncStatusController {
 
     private final JdbcTemplate db;
+    private final SyncUploader uploader;
 
-    public SyncStatusController(JdbcTemplate db) {
+    public SyncStatusController(JdbcTemplate db, SyncUploader uploader) {
         this.db = db;
+        this.uploader = uploader;
     }
 
     @GetMapping("/api/sync/status")
@@ -43,6 +45,7 @@ public class SyncStatusController {
         Map<String, Object> out = new LinkedHashMap<>();
         boolean configured = ((Number) inst.get("enabled")).intValue() == 1 && inst.get("central_url") != null && inst.get("active_key_id") != null;
         out.put("configured", configured);
+        out.put("keyFileConfigured", uploader.keyFileConfigured());
         out.put("synced", configured && unresolved == 0);
         out.put("installationId", inst.get("installation_id"));
         out.put("epoch", inst.get("epoch"));
