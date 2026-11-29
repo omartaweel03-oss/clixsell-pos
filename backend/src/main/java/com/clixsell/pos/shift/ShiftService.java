@@ -112,6 +112,11 @@ public class ShiftService {
     }
 
     public ShiftView open(CurrentUser user, Long drawerId, BigDecimal openingCash) {
+        return open(user, drawerId, openingCash, null);
+    }
+
+    /** V10: opening with the counted foreign cash too ({"USD": 100.00, ...}; a currency left out can be added later). */
+    public ShiftView open(CurrentUser user, Long drawerId, BigDecimal openingCash, Map<String, BigDecimal> foreignOpening) {
         requireTillUser(user);
         long storeId = user.requireStoreId();
         q.takeWriteLock();
@@ -124,34 +129,98 @@ public class ShiftService {
                 .orElseThrow(() -> new NotFoundException("DRAWER_NOT_FOUND", "This drawer was not found"));
         if (!d.active()) throw new ConflictException("DRAWER_INACTIVE", "drawerId", "This drawer is not in use");
         if (d.inUse()) throw new ConflictException("DRAWER_IN_USE", "drawerId", "This drawer already has an open shift");
+        Map<String, Long> foreign = new java.util.TreeMap<>();
+        if (foreignOpening != null) {
+            for (Map.Entry<String, BigDecimal> e : foreignOpening.entrySet()) {
+                String c = foreignCurrency(e.getKey());
+                foreign.put(c, foreignMinor("foreignOpening." + c, e.getValue(), c, true));
+            }
+        }
         long id = q.openShift(storeId, drawerId, user.userId(), opening, now());
+        for (Map.Entry<String, Long> e : foreign.entrySet()) q.initCurrency(id, storeId, e.getKey(), e.getValue(), user.userId(), now());
         return view(q.shift(storeId, id).orElseThrow());
+    }
+
+    /**
+     * V10, approved policy for a currency enabled mid-shift: the shift's cashier (or a Store Admin) adds it to the OPEN shift
+     * with the counted opening amount, before any movement in that currency; the database checks the same and audits it
+     * (SHIFT_CURRENCY_INITIALIZED). Foreign cash sales in a currency the shift does not hold are refused.
+     */
+    public ShiftView addCurrency(CurrentUser user, long shiftId, String currency, BigDecimal openingAmount) {
+        long storeId = user.requireStoreId();
+        q.takeWriteLock();
+        Shift s = find(storeId, shiftId);
+        if (user.role() != Role.STORE_ADMIN && s.cashierId() != user.userId()) throw new AccessDeniedException("Not your shift");
+        if (!"OPEN".equals(s.status())) throw new ConflictException("SHIFT_CLOSED", null, "This shift is already closed");
+        String c = foreignCurrency(currency);
+        long opening = foreignMinor("openingAmount", openingAmount, c, true);
+        if (q.expected(shiftId, c) != null) {
+            throw new ConflictException("SHIFT_CURRENCY_EXISTS", "currency", c + " is already counted in this shift");
+        }
+        q.initCurrency(shiftId, storeId, c, opening, user.userId(), now());
+        return view(q.shift(storeId, shiftId).orElseThrow());
+    }
+
+    /** V10: the count of one foreign currency at closing. */
+    public record CurrencyCount(BigDecimal counted, String note) {
+    }
+
+    static String foreignCurrency(String currency) {
+        String c = currency == null ? "" : currency.strip().toUpperCase();
+        if (!com.clixsell.pos.fx.FxService.FOREIGN.contains(c)) {
+            throw new ValidationException(Map.of("currency", "Foreign cash is USD, EUR or JOD"));
+        }
+        return c;
+    }
+
+    /** A foreign amount in its minor unit (JOD: 3 decimals), exact, at most 10,000,000 units. */
+    static long foreignMinor(String field, BigDecimal amount, String currency, boolean zeroAllowed) {
+        if (amount == null) throw new ValidationException(Map.of(field, "Enter the amount"));
+        int units = com.clixsell.pos.fx.FxMath.minorUnits(currency);
+        if (amount.stripTrailingZeros().scale() > units) {
+            throw new ValidationException(Map.of(field, "Use at most " + units + " decimals for " + currency));
+        }
+        if (amount.signum() < 0 || (!zeroAllowed && amount.signum() == 0)) {
+            throw new ValidationException(Map.of(field, zeroAllowed ? "The amount cannot be negative" : "The amount must be more than 0"));
+        }
+        if (amount.compareTo(BigDecimal.valueOf(10_000_000)) > 0) throw new ValidationException(Map.of(field, "The amount is too large"));
+        return amount.movePointRight(units).setScale(0, RoundingMode.UNNECESSARY).longValueExact();
     }
 
     /** The cashier closes their OWN open shift with the counted cash (D3). */
     public ShiftView closeOwn(CurrentUser user, long shiftId, BigDecimal countedCash, String note, Long expectedVersion) {
+        return closeOwn(user, shiftId, countedCash, note, expectedVersion, null);
+    }
+
+    public ShiftView closeOwn(CurrentUser user, long shiftId, BigDecimal countedCash, String note, Long expectedVersion,
+                              Map<String, CurrencyCount> foreignCounts) {
         long storeId = user.requireStoreId();
         q.takeWriteLock();
         Shift s = find(storeId, shiftId);
         if (s.cashierId() != user.userId()) {
             throw new AccessDeniedException("Only the shift's own cashier closes it this way");
         }
-        return close(user, s, countedCash, note, null, "CASHIER", expectedVersion);
+        return close(user, s, countedCash, note, null, "CASHIER", expectedVersion, foreignCounts);
     }
 
     /** A Store Admin closes any open shift of the store, as an exception, with a reason (D3). */
     public ShiftView closeAsAdmin(CurrentUser user, long shiftId, BigDecimal countedCash, String note, String reason,
                                   Long expectedVersion) {
+        return closeAsAdmin(user, shiftId, countedCash, note, reason, expectedVersion, null);
+    }
+
+    public ShiftView closeAsAdmin(CurrentUser user, long shiftId, BigDecimal countedCash, String note, String reason,
+                                  Long expectedVersion, Map<String, CurrencyCount> foreignCounts) {
         requireAdmin(user);
         long storeId = user.requireStoreId();
         q.takeWriteLock();
         Shift s = find(storeId, shiftId);
         String r = text("reason", reason, true, "Enter the reason for closing this shift (3–300 characters)");
-        return close(user, s, countedCash, note, r, "ADMIN_EXCEPTION", expectedVersion);
+        return close(user, s, countedCash, note, r, "ADMIN_EXCEPTION", expectedVersion, foreignCounts);
     }
 
     private ShiftView close(CurrentUser user, Shift s, BigDecimal countedCash, String note, String reason, String kind,
-                            Long expectedVersion) {
+                            Long expectedVersion, Map<String, CurrencyCount> foreignCounts) {
         if (!"OPEN".equals(s.status())) {
             throw new ConflictException("SHIFT_CLOSED", null, "This shift is already closed");
         }
@@ -164,6 +233,31 @@ public class ShiftService {
         if (counted != expected && n == null) {
             throw new ValidationException(Map.of("note", "The counted cash differs from the expected cash by "
                     + money(counted - expected) + "; explain the difference in a note"));
+        }
+        // V10: every currency of the shift is counted, all in this one transaction with the ILS close (all or nothing)
+        Map<String, CurrencyCount> given = new java.util.TreeMap<>();
+        if (foreignCounts != null) foreignCounts.forEach((k, v) -> given.put(foreignCurrency(k), v));
+        List<ShiftQueries.CurrencyCash> held = q.currencies(s.shiftId());
+        for (String c : given.keySet()) {
+            if (held.stream().noneMatch(h -> h.currency().equals(c))) {
+                throw new ValidationException(Map.of("foreignCounts." + c, c + " is not in this shift"));
+            }
+        }
+        for (ShiftQueries.CurrencyCash h : held) {
+            CurrencyCount cc = given.get(h.currency());
+            String field = "foreignCounts." + h.currency();
+            if (cc == null || cc.counted() == null) {
+                throw new ValidationException(Map.of(field, "Count the " + h.currency() + " in the drawer"));
+            }
+            long c = foreignMinor(field, cc.counted(), h.currency(), true);
+            String cn = text(field + ".note", cc.note(), false, "The note must be 3–300 characters");
+            if (c != h.expectedMinor() && cn == null) {
+                throw new ValidationException(Map.of(field + ".note", "The counted " + h.currency() + " differs from the expected by "
+                        + com.clixsell.pos.fx.FxMath.fromMinor(c - h.expectedMinor(), h.currency()) + "; explain the difference in a note"));
+            }
+            if (q.countCurrency(s.shiftId(), h.currency(), h.expectedMinor(), c, cn) != 1) {
+                throw new ConflictException("SHIFT_CLOSED", null, "This shift was closed in the meantime");
+            }
         }
         int rows = q.close(s.storeId(), s.shiftId(), s.version(), now(), user.userId(), kind, reason, expected, counted, n);
         if (rows != 1) throw new ConflictException("SHIFT_CLOSED", null, "This shift was closed in the meantime");
@@ -199,6 +293,13 @@ public class ShiftService {
     /** Cash in / cash out of an open shift: Store Admin only (D3); idempotent by requestKey. */
     public ShiftQueries.Movement addMovement(CurrentUser user, long shiftId, String type, BigDecimal amount, String reason,
                                              String requestKey) {
+        return addMovement(user, shiftId, type, amount, reason, requestKey, null);
+    }
+
+    /** V10: cash in / out of one currency (default ILS); a foreign currency must be in the shift. */
+    public ShiftQueries.Movement addMovement(CurrentUser user, long shiftId, String type, BigDecimal amount, String reason,
+                                             String requestKey, String currency) {
+        String cur = currency == null || currency.isBlank() || currency.strip().equalsIgnoreCase("ILS") ? "ILS" : foreignCurrency(currency);
         requireAdmin(user);
         long storeId = user.requireStoreId();
         q.takeWriteLock();
@@ -209,7 +310,7 @@ public class ShiftService {
         if (again.isPresent()) {
             ShiftQueries.Movement m = again.get();
             Long ofShift = q.movementShift(m.movementId());
-            if (ofShift == null || ofShift != shiftId || !m.type().equals(type)) {
+            if (ofShift == null || ofShift != shiftId || !m.type().equals(type) || !m.currency().equals(cur)) {
                 throw new ConflictException("REQUEST_KEY_USED", "requestKey", "This request key was used for another movement");
             }
             return m; // the same request sent again: nothing new is recorded
@@ -217,15 +318,19 @@ public class ShiftService {
         if (!"CASH_IN".equals(type) && !"CASH_OUT".equals(type)) {
             throw new ValidationException(Map.of("type", "Type is CASH_IN or CASH_OUT"));
         }
-        long amountMinor = minor("amount", amount, false);
+        long amountMinor = "ILS".equals(cur) ? minor("amount", amount, false) : foreignMinor("amount", amount, cur, false);
         String r = text("reason", reason, true, "Enter the reason (3–300 characters)");
         Shift s = find(storeId, shiftId);
         if (!"OPEN".equals(s.status())) throw new ConflictException("SHIFT_CLOSED", null, "This shift is already closed");
-        if ("CASH_OUT".equals(type) && amountMinor > q.cashParts(shiftId).expectedMinor()) {
-            throw new ConflictException("CASH_OUT_TOO_LARGE", "amount", "The drawer should only hold "
-                    + money(q.cashParts(shiftId).expectedMinor()) + "; a larger cash out is not possible");
+        Long holds = q.expected(shiftId, cur);
+        if (holds == null) {
+            throw new ConflictException("SHIFT_CURRENCY_NOT_INITIALIZED", "currency", cur + " is not counted in this shift; add it first");
         }
-        long id = q.addMovement(storeId, shiftId, type, amountMinor, r, user.userId(), now(), requestKey);
+        if ("CASH_OUT".equals(type) && amountMinor > holds) {
+            throw new ConflictException("CASH_OUT_TOO_LARGE", "amount", "The drawer should only hold "
+                    + com.clixsell.pos.fx.FxMath.fromMinor(holds, cur) + " " + cur + "; a larger cash out is not possible");
+        }
+        long id = q.addMovement(storeId, shiftId, type, amountMinor, r, user.userId(), now(), requestKey, cur);
         return q.movements(shiftId).stream().filter(m -> m.movementId() == id).findFirst().orElseThrow();
     }
 
@@ -273,7 +378,9 @@ public class ShiftService {
                             double cashRefunds, int cashRefundsCount, double cashIn, double cashOut,
                             double chequeRefundsPaid, double otherSales, int otherSalesCount, double expectedCash,
                             String closedAt, String closedByName, String closeKind, String closeReason,
-                            Double countedCash, Double difference, String closingNote, long version) {
+                            Double countedCash, Double difference, String closingNote, long version,
+                            // V10: ILS change paid for foreign-cash sales (part of the ILS expected cash) and each foreign currency
+                            double foreignChangePaid, int foreignCashSalesCount, List<ShiftQueries.CurrencyCash> currencies) {
     }
 
     public record ShiftDetails(ShiftView shift, List<ShiftQueries.ShiftSale> sales,
@@ -289,7 +396,8 @@ public class ShiftService {
                 p.cashRefundsCount(), d(p.cashInMinor()), d(p.cashOutMinor()), d(p.chequeRefundsPaidMinor()),
                 d(p.otherSalesMinor()), p.otherSalesCount(), d(expected), s.closedAt(), s.closedByName(), s.closeKind(),
                 s.closeReason(), s.countedCashMinor() == null ? null : d(s.countedCashMinor()),
-                s.differenceMinor() == null ? null : d(s.differenceMinor()), s.closingNote(), s.version());
+                s.differenceMinor() == null ? null : d(s.differenceMinor()), s.closingNote(), s.version(),
+                d(p.foreignChangeMinor()), p.foreignCashSalesCount(), q.currencies(s.shiftId()));
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────────────

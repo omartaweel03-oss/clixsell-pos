@@ -24,8 +24,18 @@ public record SaleRequest(
         Cheque cheque,
         // Offline & Sync M1, optional: one id per checkout, reused when retrying an uncertain checkout.
         // The same id again returns the sale already completed; never a second sale.
-        String clientRequestId
+        String clientRequestId,
+        // V10, optional: the currency of the cash handed over (default ILS). With USD / EUR / JOD the whole invoice is paid in
+        // that cash: cashReceivedForeign is the amount (decimal text) and appliedRateId the rate shown to the customer.
+        String cashCurrency,
+        String cashReceivedForeign,
+        Long appliedRateId
 ) {
+    public SaleRequest(Long saleId, List<Line> items, DiscountType discountType, Double discountValue,
+                       PaymentMethod paymentMethod, BigDecimal cashReceived, Cheque cheque, String clientRequestId) {
+        this(saleId, items, discountType, discountValue, paymentMethod, cashReceived, cheque, clientRequestId, null, null, null);
+    }
+
     public SaleRequest(Long saleId, List<Line> items, DiscountType discountType, Double discountValue,
                        PaymentMethod paymentMethod, BigDecimal cashReceived, Cheque cheque) {
         this(saleId, items, discountType, discountValue, paymentMethod, cashReceived, cheque, null);

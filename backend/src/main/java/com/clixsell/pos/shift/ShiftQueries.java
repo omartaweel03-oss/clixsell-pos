@@ -125,35 +125,85 @@ public class ShiftQueries {
                 + "VALUES (?, ?, ?, 'OPEN', ?, ?)", storeId, drawerId, cashierId, now, openingMinor);
     }
 
-    /** The parts of the expected cash, with the same formulas as the database's closing check. */
+    /**
+     * The parts of the ILS drawer cash. V10: ILS cash sales only; foreign-cash sales put foreign cash in the drawer and take
+     * their ILS change out (foreignChangeMinor). expectedMinor is read from v_shift_cash_expected — the database's own
+     * formula, also used by its closing, refund and cash-out checks — so the parts and the total can never disagree.
+     */
     public record CashParts(long openingMinor, long cashSalesMinor, int cashSalesCount, long cashRefundsMinor,
                             int cashRefundsCount, long cashInMinor, long cashOutMinor, long chequeRefundsPaidMinor,
-                            long otherSalesMinor, int otherSalesCount) {
-        public long expectedMinor() {
-            return openingMinor + cashSalesMinor - cashRefundsMinor + cashInMinor - cashOutMinor - chequeRefundsPaidMinor;
-        }
+                            long otherSalesMinor, int otherSalesCount, long foreignChangeMinor, int foreignCashSalesCount,
+                            long expectedMinor) {
     }
 
     public CashParts cashParts(long shiftId) {
         return db.queryForObject("""
                 SELECT s.opening_cash_minor,
                   coalesce((SELECT sum(CAST(round(p.amount * 100) AS INTEGER)) FROM payments p JOIN sales x ON x.sale_id = p.sale_id
-                            WHERE x.shift_id = s.shift_id AND p.payment_method = 'CASH'), 0),
+                            WHERE x.shift_id = s.shift_id AND p.payment_method = 'CASH' AND x.cash_currency = 'ILS'), 0),
                   (SELECT COUNT(*) FROM payments p JOIN sales x ON x.sale_id = p.sale_id
-                    WHERE x.shift_id = s.shift_id AND p.payment_method = 'CASH'),
+                    WHERE x.shift_id = s.shift_id AND p.payment_method = 'CASH' AND x.cash_currency = 'ILS'),
                   coalesce((SELECT sum(coalesce(r.refund_minor, CAST(round(r.refund_amount * 100) AS INTEGER)))
                             FROM returns r WHERE r.shift_id = s.shift_id AND r.refund_method = 'CASH'), 0),
                   (SELECT COUNT(*) FROM returns r WHERE r.shift_id = s.shift_id AND r.refund_method = 'CASH'),
-                  coalesce((SELECT sum(amount_minor) FROM cash_movements WHERE shift_id = s.shift_id AND type = 'CASH_IN'), 0),
-                  coalesce((SELECT sum(amount_minor) FROM cash_movements WHERE shift_id = s.shift_id AND type = 'CASH_OUT'), 0),
+                  coalesce((SELECT sum(amount_minor) FROM cash_movements WHERE shift_id = s.shift_id AND type = 'CASH_IN'
+                            AND currency = 'ILS'), 0),
+                  coalesce((SELECT sum(amount_minor) FROM cash_movements WHERE shift_id = s.shift_id AND type = 'CASH_OUT'
+                            AND currency = 'ILS'), 0),
                   coalesce((SELECT sum(amount_minor) FROM cash_movements WHERE shift_id = s.shift_id AND type = 'CHEQUE_REFUND_OUT'), 0),
                   coalesce((SELECT sum(CAST(round(p.amount * 100) AS INTEGER)) FROM payments p JOIN sales x ON x.sale_id = p.sale_id
                             WHERE x.shift_id = s.shift_id AND p.payment_method <> 'CASH'), 0),
                   (SELECT COUNT(*) FROM payments p JOIN sales x ON x.sale_id = p.sale_id
-                    WHERE x.shift_id = s.shift_id AND p.payment_method <> 'CASH')
+                    WHERE x.shift_id = s.shift_id AND p.payment_method <> 'CASH'),
+                  coalesce((SELECT sum(change_ils_minor) FROM payment_fx WHERE shift_id = s.shift_id), 0),
+                  (SELECT COUNT(*) FROM payment_fx WHERE shift_id = s.shift_id),
+                  (SELECT expected_minor FROM v_shift_cash_expected v WHERE v.shift_id = s.shift_id AND v.currency = 'ILS')
                 FROM cash_shifts s WHERE s.shift_id = ?""",
                 (rs, i) -> new CashParts(rs.getLong(1), rs.getLong(2), rs.getInt(3), rs.getLong(4), rs.getInt(5),
-                        rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9), rs.getInt(10)), shiftId);
+                        rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9), rs.getInt(10), rs.getLong(11), rs.getInt(12),
+                        rs.getLong(13)), shiftId);
+    }
+
+    /** V10: the foreign currencies of a shift, each with its live expected amount (from the view) and its count once closed. */
+    public record CurrencyCash(String currency, long openingMinor, long expectedMinor, Long countedMinor, Long differenceMinor,
+                               String note, long initializedBy, String initializedByName, String initializedAt, long tenderedMinor,
+                               int salesCount, long cashInMinor, long cashOutMinor) {
+    }
+
+    public List<CurrencyCash> currencies(long shiftId) {
+        return db.query("""
+                SELECT c.currency, c.opening_minor, coalesce(c.expected_minor, v.expected_minor), c.counted_minor, c.difference_minor,
+                       c.note, c.initialized_by, u.full_name, c.initialized_at,
+                       coalesce((SELECT sum(tendered_foreign_minor) FROM payment_fx f WHERE f.shift_id = c.shift_id AND f.currency = c.currency), 0),
+                       (SELECT COUNT(*) FROM payment_fx f WHERE f.shift_id = c.shift_id AND f.currency = c.currency),
+                       coalesce((SELECT sum(amount_minor) FROM cash_movements m WHERE m.shift_id = c.shift_id AND m.currency = c.currency
+                                 AND m.type = 'CASH_IN'), 0),
+                       coalesce((SELECT sum(amount_minor) FROM cash_movements m WHERE m.shift_id = c.shift_id AND m.currency = c.currency
+                                 AND m.type = 'CASH_OUT'), 0)
+                FROM shift_currency_cash c JOIN users u ON u.user_id = c.initialized_by
+                JOIN v_shift_cash_expected v ON v.shift_id = c.shift_id AND v.currency = c.currency
+                WHERE c.shift_id = ? ORDER BY c.currency""",
+                (rs, i) -> new CurrencyCash(rs.getString(1), rs.getLong(2), rs.getLong(3), nullableLong(rs, 4),
+                        nullableLong(rs, 5), rs.getString(6), rs.getLong(7), rs.getString(8), rs.getString(9),
+                        rs.getLong(10), rs.getInt(11), rs.getLong(12), rs.getLong(13)), shiftId);
+    }
+
+    /** The live expected amount of one currency in a shift (null = the currency is not in the shift). */
+    public Long expected(long shiftId, String currency) {
+        List<Long> r = db.queryForList("SELECT expected_minor FROM v_shift_cash_expected WHERE shift_id = ? AND currency = ?", Long.class,
+                shiftId, currency);
+        return r.isEmpty() ? null : r.get(0);
+    }
+
+    public void initCurrency(long shiftId, long storeId, String currency, long openingMinor, long userId, String now) {
+        db.update("INSERT INTO shift_currency_cash (shift_id, store_id, currency, opening_minor, initialized_by, initialized_at) "
+                + "VALUES (?, ?, ?, ?, ?, ?)", shiftId, storeId, currency, openingMinor, userId, now);
+    }
+
+    public int countCurrency(long shiftId, String currency, long expectedMinor, long countedMinor, String note) {
+        return db.update("UPDATE shift_currency_cash SET expected_minor = ?, counted_minor = ?, difference_minor = ?, note = ? "
+                + "WHERE shift_id = ? AND currency = ? AND expected_minor IS NULL", expectedMinor, countedMinor, countedMinor - expectedMinor,
+                note, shiftId, currency);
     }
 
     /**
@@ -174,25 +224,25 @@ public class ShiftQueries {
     // ── cash movements ──────────────────────────────────────────────────────────────
 
     public record Movement(long movementId, String type, long amountMinor, String reason, long createdBy,
-                           String createdByName, String createdAt, String requestKey) {
+                           String createdByName, String createdAt, String requestKey, String currency) {
     }
 
     public List<Movement> movements(long shiftId) {
         return db.query("""
-                SELECT m.movement_id, m.type, m.amount_minor, m.reason, m.created_by, u.full_name, m.created_at, m.request_key
+                SELECT m.movement_id, m.type, m.amount_minor, m.reason, m.created_by, u.full_name, m.created_at, m.request_key, m.currency
                 FROM cash_movements m JOIN users u ON u.user_id = m.created_by
                 WHERE m.shift_id = ? ORDER BY m.movement_id""",
                 (rs, i) -> new Movement(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getString(4), rs.getLong(5),
-                        rs.getString(6), rs.getString(7), rs.getString(8)), shiftId);
+                        rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9)), shiftId);
     }
 
     public Optional<Movement> movementByKey(long storeId, String requestKey) {
         return db.query("""
-                SELECT m.movement_id, m.type, m.amount_minor, m.reason, m.created_by, u.full_name, m.created_at, m.request_key
+                SELECT m.movement_id, m.type, m.amount_minor, m.reason, m.created_by, u.full_name, m.created_at, m.request_key, m.currency
                 FROM cash_movements m JOIN users u ON u.user_id = m.created_by
                 WHERE m.store_id = ? AND m.request_key = ?""",
                 (rs, i) -> new Movement(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getString(4), rs.getLong(5),
-                        rs.getString(6), rs.getString(7), rs.getString(8)), storeId, requestKey).stream().findFirst();
+                        rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9)), storeId, requestKey).stream().findFirst();
     }
 
     public Long movementShift(long movementId) {
@@ -201,21 +251,29 @@ public class ShiftQueries {
 
     public long addMovement(long storeId, long shiftId, String type, long amountMinor, String reason, long createdBy,
                             String now, String requestKey) {
+        return addMovement(storeId, shiftId, type, amountMinor, reason, createdBy, now, requestKey, "ILS");
+    }
+
+    public long addMovement(long storeId, long shiftId, String type, long amountMinor, String reason, long createdBy,
+                            String now, String requestKey, String currency) {
         return insert("INSERT INTO cash_movements (store_id, shift_id, type, amount_minor, reason, created_by, created_at, "
-                + "request_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", storeId, shiftId, type, amountMinor, reason, createdBy, now,
-                requestKey);
+                + "request_key, currency) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", storeId, shiftId, type, amountMinor, reason, createdBy, now,
+                requestKey, currency);
     }
 
     /** Sales of a shift (invoice list in the shift report). */
-    public record ShiftSale(long saleId, String invoiceNumber, String completedAt, String paymentMethod, double total) {
+    public record ShiftSale(long saleId, String invoiceNumber, String completedAt, String paymentMethod, double total,
+                            String cashCurrency, Long tenderedForeignMinor, Long changeIlsMinor) {
     }
 
     public List<ShiftSale> sales(long shiftId) {
         return db.query("""
-                SELECT x.sale_id, x.invoice_number, x.completed_at, p.payment_method, p.amount
-                FROM sales x JOIN payments p ON p.sale_id = x.sale_id
+                SELECT x.sale_id, x.invoice_number, x.completed_at, p.payment_method, p.amount, x.cash_currency,
+                       f.tendered_foreign_minor, f.change_ils_minor
+                FROM sales x JOIN payments p ON p.sale_id = x.sale_id LEFT JOIN payment_fx f ON f.sale_id = x.sale_id
                 WHERE x.shift_id = ? ORDER BY x.sale_id""",
-                (rs, i) -> new ShiftSale(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getDouble(5)),
+                (rs, i) -> new ShiftSale(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getDouble(5),
+                        rs.getString(6), nullableLong(rs, 7), nullableLong(rs, 8)),
                 shiftId);
     }
 
