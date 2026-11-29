@@ -123,6 +123,9 @@ class FakeProductBackend {
   /// When true, every request fails as if the server were not running.
   bool offline = false;
 
+  /// M5.1: manual stock changes received with PUT /api/products/{id} (with the optional stockReason).
+  final List<Map<String, dynamic>> stockAdjustments = [];
+
   // ── Offline & Sync M1 ──
   /// The next N checkouts (POST /api/sales) fail on the network BEFORE reaching the server.
   int dropSalesBeforeServer = 0;
@@ -818,6 +821,20 @@ class FakeProductBackend {
       rows.add(row);
       return _json(201, row);
     }
+    // M5.1: stock history (manual changes recorded by this fake; newest first)
+    final history = RegExp(r'^/api/products/(\d+)/stock-history$').firstMatch(path);
+    if (history != null && method == 'GET') {
+      final id = int.parse(history.group(1)!);
+      final p = _find(mine, 'productId', id);
+      if (p == null) return _error(404, 'PRODUCT_NOT_FOUND', 'Product $id was not found');
+      return _json(200, {
+        'productId': id,
+        'name': p['name'],
+        'currentQuantity': p['quantity'],
+        'entries': [for (final e in stockAdjustments.reversed) if (e['productId'] == id) e],
+        'truncated': false,
+      });
+    }
     final match = RegExp(r'^/api/products/(\d+)$').firstMatch(path);
     if (match != null) {
       final id = int.parse(match.group(1)!);
@@ -846,6 +863,18 @@ class FakeProductBackend {
           createdAt: existing['createdAt'] as String,
         );
         rows[rows.indexOf(existing)] = row;
+        if (row['quantity'] != existing['quantity']) {
+          stockAdjustments.add({
+            'productId': id,
+            'kind': 'ADJUSTED',
+            'at': '2026-11-29T10:00:${stockAdjustments.length.toString().padLeft(2, '0')}',
+            'change': (row['quantity'] as int) - (existing['quantity'] as int),
+            'quantityAfter': row['quantity'],
+            'user': 'Store Admin',
+            'reason': b['stockReason'],
+            'reference': null,
+          });
+        }
         return _json(200, row);
       }
     }

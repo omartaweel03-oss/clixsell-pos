@@ -533,6 +533,7 @@ class _AppShellState extends State<AppShell> {
           onBack: () => _navigate(SidebarDestination.products),
           onEdit: (p) => _navigate(SidebarDestination.editProduct, product: p),
           packages: PackageApiClient(widget.http),
+          showStockHistory: true,
         );
       case SidebarDestination.addProduct:
         return ProductFormPage(

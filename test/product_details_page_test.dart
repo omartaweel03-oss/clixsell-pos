@@ -320,4 +320,38 @@ void main() {
       expect(find.byKey(const Key('detailsDelete')), findsOneWidget);
     });
   }
+
+  testWidgets('M5.1: a manual stock change asks for an optional reason; the stock history shows it', (tester) async {
+    final backend = _backend();
+    await _open(tester, backend);
+    await _tap(tester, 'open-1');
+    expect(find.byKey(const Key('stockHistoryCard')), findsOneWidget);
+    expect(find.byKey(const Key('stockHistoryEmpty')), findsOneWidget);
+    await _tap(tester, 'detailsEdit');
+    expect(find.byKey(const Key('stockReasonField')), findsNothing, reason: 'only when the quantity changes');
+    await tester.enterText(find.byKey(const Key('quantityField')), '20');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('stockReasonField')), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('stockReasonField')), 'x');
+    await _tap(tester, 'saveButton');
+    expect(find.text('Enter 3–200 characters, or leave it empty.'), findsOneWidget);
+    expect(backend.stockAdjustments, isEmpty);
+    await tester.enterText(find.byKey(const Key('stockReasonField')), 'Counted on the shelf');
+    await _tap(tester, 'saveButton');
+    expect(backend.stockAdjustments.single['reason'], 'Counted on the shelf');
+    expect(backend.stockAdjustments.single['change'], -4);
+    // saved from the details page: back on it, the card loads the history again
+    expect(find.byKey(const Key('productDetailsPage')), findsOneWidget);
+    expect(find.text('Changed by hand'), findsOneWidget);
+    expect(find.text('-4'), findsOneWidget);
+    expect(find.textContaining('Reason: Counted on the shelf'), findsOneWidget);
+  });
+
+  testWidgets('M5.1: Arabic stock history card', (tester) async {
+    final backend = _backend();
+    await _open(tester, backend, locale: const Locale('ar'));
+    await _tap(tester, 'open-1');
+    expect(find.text('سجل حركة المخزون'), findsOneWidget);
+    expect(find.text('لا توجد حركات مخزون بعد.'), findsOneWidget);
+  });
 }

@@ -126,9 +126,10 @@ class ShiftStrings {
 
   /// Localized messages for the backend's shift codes (null = use the backend's message).
   String? forCode(String? code) => switch (code) {
+    // M5.6: also answered when a Store Admin pays a cheque refund in cash with no open shift (any store)
     'SHIFT_REQUIRED' => _t(
-      'Open a cash shift first: this store requires one for every sale and cash refund.',
-      'افتح وردية نقدية أولاً: هذا المتجر يتطلب وردية لكل بيع وكل إرجاع نقدي.',
+      'Open a cash shift first: this needs your open cash drawer.',
+      'افتح وردية نقدية أولاً: هذه العملية تحتاج درجك النقدي المفتوح.',
     ),
     'SHIFT_CLOSED' => _t('This shift is already closed.', 'هذه الوردية مغلقة بالفعل.'),
     'SHIFT_CLOSED_RECORD' => _t(

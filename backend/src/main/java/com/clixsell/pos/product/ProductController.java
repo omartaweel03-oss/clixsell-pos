@@ -40,9 +40,17 @@ import java.util.Map;
 public class ProductController {
 
     private final ProductService service;
+    private final StockHistoryService history;
 
-    public ProductController(ProductService service) {
+    public ProductController(ProductService service, StockHistoryService history) {
         this.service = service;
+        this.history = history;
+    }
+
+    /** M5.1: the product's stock movements (manual changes with reasons, sales, returns), newest first. */
+    @GetMapping("/{id}/stock-history")
+    public StockHistoryService.History stockHistory(@AuthenticationPrincipal CurrentUser user, @PathVariable long id) {
+        return history.of(user.requireStoreId(), id);
     }
 
     @GetMapping

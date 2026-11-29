@@ -41,10 +41,18 @@ class ProductApiClient {
   );
 
   /// Updates the product with [Product.id] and returns the saved product.
-  Future<Product> updateProduct(Product product) async => Product.fromJson(
-    await _http.put('/products/${product.id}', product.toRequestJson())
+  /// [stockReason] (M5.1, optional): why the stock quantity is changed by hand; kept in the activity log.
+  Future<Product> updateProduct(Product product, {String? stockReason}) async => Product.fromJson(
+    await _http.put('/products/${product.id}', {
+          ...product.toRequestJson(),
+          if (stockReason != null && stockReason.trim().isNotEmpty) 'stockReason': stockReason.trim(),
+        })
         as Map<String, dynamic>,
   );
+
+  /// M5.1: the product's stock movements (manual changes with reasons, sales, returns), newest first.
+  Future<Map<String, dynamic>> stockHistory(String id) async =>
+      await _http.get('/products/$id/stock-history') as Map<String, dynamic>;
 
   Future<void> deleteProduct(String id) => _http.delete('/products/$id');
 

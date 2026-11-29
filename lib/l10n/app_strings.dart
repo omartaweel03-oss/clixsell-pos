@@ -934,9 +934,27 @@ class AppStrings {
     'طباعة الإيصال غير موجودة في النظام بعد، لذلك لا توجد إعدادات لها.',
   );
   String get aiMobileNotAvailable => _t(
-    'Available after AI Product Identification (Figure 3.10) is built.',
-    'متوفر بعد تنفيذ التعرّف على المنتج بالذكاء الاصطناعي (الشكل 3.10).',
+    'Planned for the Android app: AI Product Identification (Figure 3.10) is built there later.',
+    'مخطط لتطبيق Android: يُبنى التعرّف على المنتج بالذكاء الاصطناعي (الشكل 3.10) هناك لاحقاً.',
   );
+
+  // ── M5.1: stock history ──
+  String get stockHistoryTitle => _t('Stock history', 'سجل حركة المخزون');
+  String get stockHistoryHint => _t(
+    'Manual changes (with their reason), sales and returns, newest first, in pieces.',
+    'التعديلات اليدوية (مع السبب) والمبيعات والمرتجعات، الأحدث أولاً، بالقطعة.',
+  );
+  String get stockHistoryEmpty => _t('No stock movements yet.', 'لا توجد حركات مخزون بعد.');
+  String get stockKindSold => _t('Sold', 'مبيع');
+  String get stockKindReturned => _t('Returned', 'مرتجع');
+  String get stockKindAdjusted => _t('Changed by hand', 'تعديل يدوي');
+  String get stockReasonShort => _t('Reason', 'السبب');
+  String get stockReasonLabel => _t('Reason for the stock change (optional)', 'سبب تعديل المخزون (اختياري)');
+  String get stockReasonHelper => _t(
+    'For example: counted, damaged, expired. Kept in the stock history.',
+    'مثلاً: جرد، تالف، منتهي الصلاحية. يُحفظ في سجل حركة المخزون.',
+  );
+  String get stockReasonInvalid => _t('Enter 3–200 characters, or leave it empty.', 'أدخل 3–200 حرف، أو اتركه فارغاً.');
   String get systemAdminOnly => _t('System Admin only', 'لمدير النظام فقط');
   String get backupSystemAdminOnly => _t(
     'The database holds every store, so only the System Admin makes backups.',

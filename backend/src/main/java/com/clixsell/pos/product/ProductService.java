@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
+import com.clixsell.pos.common.ValidationException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -96,6 +97,10 @@ public class ProductService {
         // D16: a product already linked to an inactive supplier may still be edited; it may not be
         // newly linked to one. Nothing here ever reactivates a supplier.
         if (!supplier.getSupplierId().equals(product.getSupplier().getSupplierId())) rejectInactive(supplier);
+        String why = request.stockReason() == null ? "" : request.stockReason().strip();
+        if (!why.isEmpty() && (why.length() < 3 || why.length() > 200)) {
+            throw new ValidationException(Map.of("stockReason", "The reason must be 3–200 characters"));
+        }
         product.updateDetails(request, supplier);
         Product saved = products.save(product);
 
@@ -110,6 +115,8 @@ public class ProductService {
             d.put("old", oldQuantity);
             d.put("new", saved.getQuantity());
             d.put("change", saved.getQuantity() - oldQuantity);
+            String reason = request.stockReason() == null ? null : request.stockReason().strip();
+            if (reason != null && !reason.isEmpty()) d.put("reason", reason);
             activity.record(user, ActivityEventType.STOCK_ADJUSTED, "PRODUCT", saved.getProductId(), saved.getName(), d);
         }
         return saved;
