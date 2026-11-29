@@ -58,3 +58,9 @@ backend/backups/
 backend/receipt-link.key
 backend/test-receipt/
 *.key
+# test backups folder and the uploader test's throwaway key (never commit any key file)
+backend/test-backups/
+backend/test-sync/
+*.key
+# Central sync service (central/) build output
+central/target/

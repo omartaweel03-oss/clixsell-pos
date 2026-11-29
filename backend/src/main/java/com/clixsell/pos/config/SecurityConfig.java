@@ -81,6 +81,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/**").authenticated()
                         .requestMatchers("/api/admin/**").hasRole("SYSTEM_ADMIN")
                         // Phase 2/3: synchronisation status (Store Admin: own store; System Admin: all)
+                        // Phase 3: central URL / key id / on-off and "send now": System Admin only
+                        .requestMatchers(org.springframework.http.HttpMethod.PUT, "/api/sync/config").hasRole("SYSTEM_ADMIN")
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/sync/run").hasRole("SYSTEM_ADMIN")
                         .requestMatchers("/api/sync/**").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
                         .requestMatchers("/api/store/cashiers", "/api/store/cashiers/**").hasRole("STORE_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/store").hasAnyRole("STORE_ADMIN", "CASHIER")

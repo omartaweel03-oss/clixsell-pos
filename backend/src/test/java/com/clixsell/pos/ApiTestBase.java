@@ -32,6 +32,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "clixsell.demo-data=false",
         "clixsell.backup.dir=test-backups",
         "clixsell.receipt.link-key-file=test-receipt/receipt-link.key",
+        "clixsell.sync.scheduler=false", // the uploader is called directly by its tests
+        "clixsell.sync.private-key-file=test-sync/store.key", // created and removed by SyncUploaderTest
         "clixsell.system-admin.password=" + ApiTestBase.SYSADMIN_PASSWORD
 })
 @AutoConfigureMockMvc
