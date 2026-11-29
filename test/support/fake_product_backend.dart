@@ -117,6 +117,80 @@ class FakeProductBackend {
   /// When true the reports API answers 500 (to test the error state).
   bool failReports = false;
 
+  // ── V10 foreign cash (as the real server: /api/fx/**, /api/reports/fx, cashCurrency at checkout) ──
+  /// Today's rates answer (GET /api/fx/rates); default: no foreign currency.
+  Map<String, dynamic> fxRates = {'businessDate': '2026-11-29', 'ilsChangeUnitMinor': 10, 'rates': <Object>[]};
+  final Map<String, Map<String, dynamic>> fxPolicies = {
+    for (final c in ['USD', 'EUR', 'JOD'])
+      c: {
+        'currency': c,
+        'acceptCash': false,
+        'mode': 'PUBLISHED_MINUS_MARGIN',
+        'marginBps': 0,
+        'maxRateAgeDays': 4,
+        'allowCachedOffline': true,
+        'maxManualDeviationBps': 500,
+        'version': -1,
+      },
+  };
+  List<Map<String, dynamic>> fxReportLines = [];
+  final List<String> fxRequests = [];
+  int _nextRateId = 100;
+  Map<String, dynamic>? _fxQuote;
+
+  /// A manual rate as the server answers it (also makes it today's rate).
+  Map<String, dynamic> setFxRate(String currency, String rate, {int? id}) {
+    final parts = rate.split('.');
+    final frac = (parts.length > 1 ? parts[1] : '').padRight(6, '0');
+    final r = {
+      'currency': currency,
+      'available': true,
+      'appliedRateId': id ?? _nextRateId++,
+      'rate': rate,
+      'ppm': int.parse(parts[0]) * 1000000 + int.parse(frac),
+      'basis': 'MANUAL',
+      'businessDate': '2026-11-29',
+      'sourceText': 'MANUAL by test',
+      'approvedBy': 'shini.admin',
+    };
+    final list = [for (final x in fxRates['rates'] as List) if ((x as Map)['currency'] != currency) x, r];
+    fxRates = {...fxRates, 'rates': list};
+    fxPolicies[currency] = {...fxPolicies[currency]!, 'acceptCash': true, 'mode': 'MANUAL_DAILY'};
+    return r;
+  }
+
+  http.Response _fx(String role, String path, String method, Map<String, dynamic> Function() body) {
+    fxRequests.add('$method $path');
+    if (path == '/api/fx/rates' && method == 'GET') return _json(200, fxRates);
+    if (role != 'STORE_ADMIN') return _forbidden();
+    if (path == '/api/fx/policies' && method == 'GET') return _json(200, fxPolicies.values.toList());
+    if (path.startsWith('/api/fx/policies/') && method == 'PUT') {
+      final c = path.split('/').last;
+      final old = fxPolicies[c]!;
+      fxPolicies[c] = {...old, ...body(), 'currency': c, 'version': (old['version'] as int) + 1}..remove('expectedVersion');
+      return _json(200, fxPolicies[c]!);
+    }
+    if (path == '/api/fx/settings') {
+      if (method == 'PUT') fxRates = {...fxRates, 'ilsChangeUnitMinor': body()['ilsChangeUnitMinor']};
+      return _json(200, {'businessTimezone': 'Asia/Hebron', 'ilsChangeUnitMinor': fxRates['ilsChangeUnitMinor'], 'version': 0,
+          'businessDate': '2026-11-29'});
+    }
+    if (path == '/api/fx/rates/manual' && method == 'POST') {
+      final b = body();
+      if (b['confirmDeviation'] != true && b['rate'] == '9.99') {
+        return _error(409, 'RATE_DEVIATION_CONFIRM', 'The rate differs from the latest published reference 3.70 by 17000 basis points');
+      }
+      return _json(200, setFxRate(b['currency'] as String, b['rate'] as String));
+    }
+    if (path.startsWith('/api/fx/rates/') && path.endsWith('/withdraw')) {
+      final id = int.parse(path.split('/')[4]);
+      fxRates = {...fxRates, 'rates': [for (final x in fxRates['rates'] as List) if ((x as Map)['appliedRateId'] != id) x]};
+      return _json(200, {'withdrawn': id});
+    }
+    if (path == '/api/fx/history') return _json(200, {'applied': <Object>[], 'published': <Object>[], 'audit': <Object>[]});
+    return _error(404, 'NOT_FOUND', 'Unknown FX path');
+  }
+
   /// Delay of the reports API answers (to see the loading state).
   Duration? reportsDelay;
 
@@ -458,6 +532,14 @@ class FakeProductBackend {
     if (path.startsWith('/api/sales') || path.startsWith('/api/returns')) {
       if (role == 'SYSTEM_ADMIN') return _forbidden();
       return _pos(user, storeId!, path, method, body, request);
+    }
+    if (path.startsWith('/api/fx')) {
+      if (role == 'SYSTEM_ADMIN') return _forbidden();
+      return _fx(role, path, method, body);
+    }
+    if (path == '/api/reports/fx') {
+      if (role != 'STORE_ADMIN') return _forbidden();
+      return _json(200, {'currencies': fxReportLines, 'totalRevenueIls': '0.00', 'totalChangeIls': '0.00'});
     }
     // Reports & Sales Analytics: Store Admin only, own store
     if (path.startsWith('/api/reports')) {
@@ -1198,6 +1280,39 @@ class FakeProductBackend {
         }
         cashReceivedLog.add(received.toDouble());
       }
+      final currency = b['cashCurrency'] as String?;
+      if (currency != null && currency != 'ILS') {
+        final rate = [for (final x in fxRates['rates'] as List) x as Map<String, dynamic>]
+            .where((r) => r['currency'] == currency)
+            .firstOrNull;
+        if (rate == null) return _error(409, 'RATE_UNAVAILABLE', 'No rate');
+        if (rate['appliedRateId'] != b['appliedRateId']) return _error(409, 'RATE_CHANGED', 'The rate changed');
+        final units = currency == 'JOD' ? 1000 : 100;
+        final text = b['cashReceivedForeign'] as String;
+        final p2 = text.split('.');
+        final minor = int.parse(p2[0]) * units + int.parse((p2.length > 1 ? p2[1] : '').padRight(units == 1000 ? 3 : 2, '0'));
+        final converted = minor * (rate['ppm'] as int) * 100 ~/ (1000000 * units);
+        final totalCents = (_money(subtotal - discount + tax) * 100).round();
+        if (converted < totalCents) {
+          return _error(400, 'VALIDATION_FAILED', 'Some fields are not valid', {'cashReceivedForeign': 'still to pay'});
+        }
+        String ils(int c) => '${c ~/ 100}.${(c % 100).toString().padLeft(2, '0')}';
+        _fxQuote = {
+          'currency': currency,
+          'tendered': text,
+          'appliedRateId': rate['appliedRateId'],
+          'rate': rate['rate'],
+          'ppm': rate['ppm'],
+          'basis': rate['basis'],
+          'rateBusinessDate': rate['businessDate'],
+          'sourceText': rate['sourceText'],
+          'converted': ils(converted),
+          'payable': ils(totalCents),
+          'change': ils(converted - totalCents),
+        };
+      } else {
+        _fxQuote = null;
+      }
       final shortages = <String, String>{};
       for (final i in items) {
         final p = rowById(i['productId'] as int)!;
@@ -1246,6 +1361,10 @@ class FakeProductBackend {
       sales[sales.indexOf(existing)] = sale;
     } else {
       sales.add(sale);
+    }
+    if (complete && _fxQuote != null) {
+      sale['fx'] = _fxQuote;
+      return _json(201, sale);
     }
     final received = complete ? b['cashReceived'] as num? : null;
     if (received != null) {

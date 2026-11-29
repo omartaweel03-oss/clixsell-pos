@@ -10,6 +10,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/product_thumbnail.dart';
 import '../../widgets/sales_charts.dart';
+import 'fx_report_card.dart';
 import 'report_widgets.dart';
 
 /// Reports screen – report Figure 3.8 (page 37), UR-M7 / UR-M8, SR20 / SR21.
@@ -134,6 +135,7 @@ class _ReportsPageState extends State<ReportsPage> {
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 _inventoryCard(s, data.inventory),
+                FxReportCard(key: ValueKey('fx-${ReportPeriod.iso(_period.from)}'), api: widget.api, period: _period),
               ],
             ],
           ),

@@ -12,6 +12,7 @@ import '../../services/sales_api_client.dart';
 import '../../services/shift_api_client.dart';
 import '../../state/pos_cart.dart';
 import '../../theme/app_theme.dart';
+import '../../l10n/fx_strings.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/page_header.dart';
 import 'pos_widgets.dart';
@@ -20,7 +21,8 @@ String describeApiError(ApiException e, AppStrings s) => e.isNetworkError
     ? s.networkError
     : e.isForbidden
     ? s.notAllowed
-    : ShiftStrings.forLanguage(arabic: s.isArabic).forCode(e.code) ??
+    : FxStrings.forLanguage(arabic: s.isArabic).forCode(e.code) ??
+          ShiftStrings.forLanguage(arabic: s.isArabic).forCode(e.code) ??
           ChequeStrings.forLanguage(arabic: s.isArabic).forCode(e.code) ??
           e.message;
 
@@ -770,6 +772,12 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                   Formatters.currency(sale.changeDue ?? 0),
                   bold: true,
                 ),
+              ],
+              if (sale.fx != null) ...[
+                row(FxStrings.of(context).paidIn(sale.fx!.currency), '${sale.fx!.tendered} ${sale.fx!.currency}'),
+                row(FxStrings.of(context).rate, FxStrings.of(context).rateLine(sale.fx!.currency, sale.fx!.rate)),
+                row(FxStrings.of(context).convertedIls, Formatters.currency(double.parse(sale.fx!.converted))),
+                row(FxStrings.of(context).changeIls, Formatters.currency(double.parse(sale.fx!.change)), bold: true),
               ],
               const SizedBox(height: AppSpacing.lg),
               Center(

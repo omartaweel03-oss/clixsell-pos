@@ -2,6 +2,8 @@
 /// the backend, which calculates them; the app never computes the expected cash.
 library;
 
+import 'fx.dart';
+
 double _d(Object? v) => (v as num?)?.toDouble() ?? 0;
 
 class CashDrawer {
@@ -52,6 +54,8 @@ class CashShift {
     this.countedCash,
     this.difference,
     this.closingNote,
+    this.foreignChangePaid = 0,
+    this.currencies = const [],
   });
 
   factory CashShift.fromJson(Map<String, dynamic> j) => CashShift(
@@ -80,6 +84,11 @@ class CashShift {
     countedCash: (j['countedCash'] as num?)?.toDouble(),
     difference: (j['difference'] as num?)?.toDouble(),
     closingNote: j['closingNote'] as String?,
+    foreignChangePaid: _d(j['foreignChangePaid']),
+    currencies: [
+      for (final c in (j['currencies'] as List? ?? const []))
+        ShiftCurrency.fromJson(c as Map<String, dynamic>),
+    ],
   );
 
   final int shiftId;
@@ -107,6 +116,10 @@ class CashShift {
   final double? countedCash;
   final double? difference;
   final String? closingNote;
+
+  /// V10: ILS change paid for foreign-cash sales (already in expectedCash) and each foreign currency of the shift.
+  final double foreignChangePaid;
+  final List<ShiftCurrency> currencies;
 
   bool get isOpen => status == 'OPEN';
 }

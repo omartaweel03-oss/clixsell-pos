@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_strings.dart';
 import '../../l10n/shift_strings.dart';
 import '../../l10n/cheque_strings.dart';
+import '../../l10n/fx_strings.dart';
+import '../../models/fx.dart';
 import '../../models/cash_shift.dart';
 import '../../services/api_http.dart';
 import '../../services/shift_api_client.dart';
@@ -29,10 +31,19 @@ String shiftError(BuildContext context, Object e) {
   if (e is! ApiException) return e.toString();
   if (e.isNetworkError) return s.networkError;
   if (e.isForbidden) return s.notAllowed;
-  final byCode = ShiftStrings.of(context).forCode(e.code) ?? ChequeStrings.of(context).forCode(e.code);
+  final byCode = FxStrings.of(context).forCode(e.code) ??
+      ShiftStrings.of(context).forCode(e.code) ??
+      ChequeStrings.of(context).forCode(e.code);
   if (byCode != null) return byCode;
   if (e.fieldErrors.isNotEmpty) return e.fieldErrors.values.first;
   return e.message;
+}
+
+/// V10: a counted foreign amount (0 allowed), exact for the currency's decimals; null when invalid.
+int? parseForeignCount(String input, String currency) {
+  final text = input.trim();
+  if (RegExp(r'^0+([.,]0*)?$').hasMatch(text)) return 0;
+  return FxMath.parseMinor(text, currency);
 }
 
 /// A signed amount, isolated as left-to-right text so "-1.00" never shows as "1.00-" in Arabic.
@@ -76,10 +87,26 @@ class ShiftSummary extends StatelessWidget {
         line(t.opening, shift.openingCash, key: 'shiftOpening'),
         line('${t.cashSales} (${shift.cashSalesCount})', shift.cashSales, key: 'shiftCashSales', sign: '+ '),
         line('${t.cashRefunds} (${shift.cashRefundsCount})', shift.cashRefunds, key: 'shiftCashRefunds', sign: '− '),
+        if (shift.foreignChangePaid > 0)
+          line(FxStrings.of(context).foreignChangePaid, shift.foreignChangePaid, key: 'shiftFxChange', sign: '− '),
         line(t.cashIn, shift.cashIn, key: 'shiftCashIn', sign: '+ '),
         line(t.cashOut, shift.cashOut, key: 'shiftCashOut', sign: '− '),
         const Divider(),
         line(t.expectedCash, shift.expectedCash, key: 'shiftExpected', bold: true),
+        for (final c in shift.currencies)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(FxStrings.of(context).expectedIn(c.currency),
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                ),
+                Text('${FxMath.format(c.expectedMinor, c.currency)} ${c.currency}',
+                    key: Key('shiftExpected-${c.currency}'), style: const TextStyle(fontWeight: FontWeight.w800)),
+              ],
+            ),
+          ),
         if (shift.otherSalesCount > 0)
           Padding(
             padding: const EdgeInsets.only(top: 6),
@@ -253,6 +280,13 @@ class CloseShiftDialog extends StatefulWidget {
 
 class _CloseShiftDialogState extends State<CloseShiftDialog> {
   final _counted = TextEditingController();
+  // V10: one counted amount and note per foreign currency of the shift
+  late final Map<String, TextEditingController> _fxCounted = {
+    for (final c in widget.shift.currencies) c.currency: TextEditingController(),
+  };
+  late final Map<String, TextEditingController> _fxNote = {
+    for (final c in widget.shift.currencies) c.currency: TextEditingController(),
+  };
   final _note = TextEditingController();
   final _reason = TextEditingController();
   bool _busy = false;
@@ -264,6 +298,9 @@ class _CloseShiftDialogState extends State<CloseShiftDialog> {
   @override
   void dispose() {
     _counted.dispose();
+    for (final c in [..._fxCounted.values, ..._fxNote.values]) {
+      c.dispose();
+    }
     _note.dispose();
     _reason.dispose();
     super.dispose();
@@ -281,6 +318,20 @@ class _CloseShiftDialogState extends State<CloseShiftDialog> {
       setState(() => _error = t.noteRequired);
       return;
     }
+    final foreign = <String, (String, String?)>{};
+    for (final c in widget.shift.currencies) {
+      final minor = parseForeignCount(_fxCounted[c.currency]!.text, c.currency);
+      if (minor == null) {
+        setState(() => _error = '${FxStrings.of(context).countedIn(c.currency)}: ${t.invalidAmount}');
+        return;
+      }
+      final fxNote = _fxNote[c.currency]!.text.trim();
+      if (minor != c.expectedMinor && fxNote.length < 3) {
+        setState(() => _error = '${c.currency}: ${t.noteRequired}');
+        return;
+      }
+      foreign[c.currency] = (FxMath.format(minor, c.currency), fxNote.isEmpty ? null : fxNote);
+    }
     final reason = _reason.text.trim();
     if (widget.asAdmin && reason.length < 3) {
       setState(() => _error = t.reasonRequired);
@@ -293,9 +344,9 @@ class _CloseShiftDialogState extends State<CloseShiftDialog> {
     try {
       final closed = widget.asAdmin
           ? await widget.api.adminClose(widget.shift,
-              countedCents: cents, reason: reason, note: note.isEmpty ? null : note)
+              countedCents: cents, reason: reason, note: note.isEmpty ? null : note, foreign: foreign)
           : await widget.api.close(widget.shift,
-              countedCents: cents, note: note.isEmpty ? null : note);
+              countedCents: cents, note: note.isEmpty ? null : note, foreign: foreign);
       if (mounted) Navigator.of(context).pop(closed);
     } catch (e) {
       if (mounted) {
@@ -348,6 +399,27 @@ class _CloseShiftDialogState extends State<CloseShiftDialog> {
                     ),
                   ),
                 ),
+              for (final c in widget.shift.currencies) ...[
+                const SizedBox(height: AppSpacing.sm),
+                TextField(
+                  key: Key('fxCounted-${c.currency}'),
+                  controller: _fxCounted[c.currency],
+                  enabled: !_busy,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: FxStrings.of(context).countedIn(c.currency),
+                    helperText: '${FxStrings.of(context).expectedIn(c.currency)}: '
+                        '${FxMath.format(c.expectedMinor, c.currency)}',
+                  ),
+                ),
+                TextField(
+                  key: Key('fxNote-${c.currency}'),
+                  controller: _fxNote[c.currency],
+                  enabled: !_busy,
+                  maxLength: 300,
+                  decoration: InputDecoration(labelText: '${t.note} (${c.currency})'),
+                ),
+              ],
               const SizedBox(height: AppSpacing.sm),
               TextField(
                 key: const Key('closingNoteField'),
@@ -506,6 +578,114 @@ class _CashMovementDialogState extends State<CashMovementDialog> {
           key: const Key('movementConfirm'),
           onPressed: _busy ? null : _save,
           child: Text(t.save),
+        ),
+      ],
+    );
+  }
+}
+
+// ── V10: add a foreign currency to the open shift ──────────────────────────────
+
+class AddCurrencyDialog extends StatefulWidget {
+  const AddCurrencyDialog({super.key, required this.api, required this.shift});
+
+  final ShiftApiClient api;
+  final CashShift shift;
+
+  static Future<CashShift?> show(BuildContext context, ShiftApiClient api, CashShift shift) => showDialog<CashShift>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => AddCurrencyDialog(api: api, shift: shift),
+  );
+
+  @override
+  State<AddCurrencyDialog> createState() => _AddCurrencyDialogState();
+}
+
+class _AddCurrencyDialogState extends State<AddCurrencyDialog> {
+  final _amount = TextEditingController(text: '0');
+  late String _currency = _free.isEmpty ? 'USD' : _free.first;
+  bool _busy = false;
+  String? _error;
+
+  List<String> get _free =>
+      FxMath.foreign.where((c) => widget.shift.currencies.every((h) => h.currency != c)).toList();
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final t = ShiftStrings.of(context);
+    final minor = parseForeignCount(_amount.text, _currency);
+    if (minor == null) {
+      setState(() => _error = t.invalidAmount);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final s = await widget.api.addCurrency(widget.shift.shiftId, _currency, FxMath.format(minor, _currency));
+      if (mounted) Navigator.of(context).pop(s);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = shiftError(context, e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = FxStrings.of(context);
+    final t = ShiftStrings.of(context);
+    return AlertDialog(
+      key: const Key('addCurrencyDialog'),
+      title: Text(f.addCurrency),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(f.addCurrencyNote, style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.sm,
+              children: [
+                for (final c in _free)
+                  ChoiceChip(
+                    key: Key('addCurrency-$c'),
+                    label: Text(c),
+                    selected: _currency == c,
+                    onSelected: _busy ? null : (_) => setState(() => _currency = c),
+                  ),
+              ],
+            ),
+            TextField(
+              key: const Key('addCurrencyAmount'),
+              controller: _amount,
+              enabled: !_busy,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(labelText: f.countedIn(_currency)),
+            ),
+            if (_error != null)
+              Text(_error!, key: const Key('addCurrencyError'), style: const TextStyle(color: AppColors.danger)),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: _busy ? null : () => Navigator.of(context).pop(), child: Text(t.cancel)),
+        FilledButton(
+          key: const Key('addCurrencyConfirm'),
+          onPressed: _busy || _free.isEmpty ? null : _save,
+          child: Text(f.save),
         ),
       ],
     );

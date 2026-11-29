@@ -44,13 +44,14 @@ public class FxController {
     public record WithdrawRequest(String reason) {
     }
 
-    public record Rates(String businessDate, List<FxService.AppliedRate> rates) {
+    public record Rates(String businessDate, int ilsChangeUnitMinor, List<FxService.AppliedRate> rates) {
     }
 
     @GetMapping("/api/fx/rates")
     public Rates rates(@AuthenticationPrincipal CurrentUser user) {
         long store = user.requireStoreId();
-        return new Rates(fx.settings(store).businessDate(), fx.todaysRates(store));
+        FxService.Settings settings = fx.settings(store);
+        return new Rates(settings.businessDate(), settings.ilsChangeUnitMinor(), fx.todaysRates(store));
     }
 
     @GetMapping("/api/fx/settings")

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/checkout_strings.dart';
+import '../../l10n/fx_strings.dart';
+import '../../models/fx.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/formatters.dart';
 
@@ -10,16 +12,24 @@ import '../../utils/formatters.dart';
 /// amount still to pay. Returns the amount received in cents (agorot), or
 /// null when cancelled. Complete is enabled only when the amount covers the
 /// total; the server checks it again against its own total.
+///
+/// V10: with [rates] the cashier may choose USD / EUR / JOD for the whole invoice. The dialog shows today's rate,
+/// its source and date, the exact ILS value (rounded down, as the backend) and the ILS change; it warns when the
+/// change cannot be paid with the store's smallest ILS coin (nothing is rounded). The backend decides again.
 class CashPaymentDialog extends StatefulWidget {
-  const CashPaymentDialog({super.key, required this.totalCents});
+  const CashPaymentDialog({super.key, required this.totalCents, this.rates = FxRates.none});
 
   final int totalCents;
+  final FxRates rates;
 
-  static Future<int?> show(BuildContext context, int totalCents) =>
-      showDialog<int>(
+  static Future<int?> show(BuildContext context, int totalCents) async =>
+      (await showWithCurrencies(context, totalCents, FxRates.none))?.ilsCents;
+
+  static Future<CashPayment?> showWithCurrencies(BuildContext context, int totalCents, FxRates rates) =>
+      showDialog<CashPayment>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => CashPaymentDialog(totalCents: totalCents),
+        builder: (_) => CashPaymentDialog(totalCents: totalCents, rates: rates),
       );
 
   /// "50", "50.5", "50,50", Arabic-Indic digits too. Null when not a positive
@@ -55,8 +65,26 @@ class CashPaymentDialog extends StatefulWidget {
   State<CashPaymentDialog> createState() => _CashPaymentDialogState();
 }
 
+/// What the customer handed over: ILS cents, or a foreign amount (exact text) at the rate shown.
+class CashPayment {
+  const CashPayment.ils(int cents) : ilsCents = cents, currency = 'ILS', foreignAmount = null, appliedRateId = null;
+
+  const CashPayment.foreign(this.currency, String amount, int rateId)
+      : foreignAmount = amount,
+        appliedRateId = rateId,
+        ilsCents = null;
+
+  final String currency;
+  final int? ilsCents;
+  final String? foreignAmount;
+  final int? appliedRateId;
+
+  bool get isForeign => currency != 'ILS';
+}
+
 class _CashPaymentDialogState extends State<CashPaymentDialog> {
   final _amount = TextEditingController();
+  String _currency = 'ILS';
 
   @override
   void dispose() {
@@ -64,9 +92,28 @@ class _CashPaymentDialogState extends State<CashPaymentDialog> {
     super.dispose();
   }
 
-  int? get _cents => CashPaymentDialog.parseCents(_amount.text);
+  FxRate? get _rate => _currency == 'ILS'
+      ? null
+      : widget.rates.usable.where((r) => r.currency == _currency).firstOrNull;
 
-  bool get _ok => (_cents ?? -1) >= widget.totalCents;
+  int? get _cents => _currency == 'ILS' ? CashPaymentDialog.parseCents(_amount.text) : _foreignIls;
+
+  int? get _foreignMinor => FxMath.parseMinor(_amount.text, _currency);
+
+  /// The ILS value of the foreign amount at today's rate (agorot, rounded down).
+  int? get _foreignIls {
+    final m = _foreignMinor, r = _rate;
+    if (m == null || r == null || r.ppm == null) return null;
+    return FxMath.convertToIls(m, r.ppm!, _currency);
+  }
+
+  bool get _payable {
+    if (_currency == 'ILS') return true;
+    final c = _cents;
+    return c == null || (c - widget.totalCents) % widget.rates.ilsChangeUnitMinor == 0;
+  }
+
+  bool get _ok => (_cents ?? -1) >= widget.totalCents && _payable;
 
   bool _closed = false;
 
@@ -74,8 +121,17 @@ class _CashPaymentDialogState extends State<CashPaymentDialog> {
   void _submit() {
     if (!_ok || _closed) return;
     _closed = true;
-    Navigator.of(context).pop(_cents);
+    Navigator.of(context).pop(
+      _currency == 'ILS'
+          ? CashPayment.ils(_cents!)
+          : CashPayment.foreign(_currency, FxMath.format(_foreignMinor!, _currency), _rate!.appliedRateId!),
+    );
   }
+
+  void _choose(String c) => setState(() {
+    _currency = c;
+    _amount.clear();
+  });
 
   void _set(int cents) {
     final text = cents % 100 == 0
@@ -92,7 +148,9 @@ class _CashPaymentDialogState extends State<CashPaymentDialog> {
   @override
   Widget build(BuildContext context) {
     final t = CheckoutStrings.of(context);
+    final f = FxStrings.of(context);
     final cents = _cents;
+    final rate = _rate;
     final typed = _amount.text.trim().isNotEmpty;
 
     Widget line(String label, String value, {Color? color, Key? key}) =>
@@ -129,18 +187,33 @@ class _CashPaymentDialogState extends State<CashPaymentDialog> {
         style: const TextStyle(color: AppColors.danger),
       );
     } else if (cents >= widget.totalCents) {
-      result = line(
-        t.changeDue,
-        Formatters.currency((cents - widget.totalCents) / 100),
-        color: AppColors.success,
-        key: const Key('cashChange'),
+      result = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (rate != null)
+            line(f.convertedIls, Formatters.currency(cents / 100), key: const Key('fxConverted')),
+          line(
+            rate == null ? t.changeDue : f.changeIls,
+            Formatters.currency((cents - widget.totalCents) / 100),
+            color: _payable ? AppColors.success : AppColors.danger,
+            key: const Key('cashChange'),
+          ),
+          if (!_payable)
+            Text(
+              f.changeNotPayable(Formatters.currency(widget.rates.ilsChangeUnitMinor / 100)),
+              key: const Key('fxChangeNotPayable'),
+              style: const TextStyle(color: AppColors.danger, fontSize: 12),
+            ),
+        ],
       );
     } else {
       result = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (rate != null)
+            line(f.convertedIls, Formatters.currency(cents / 100), key: const Key('fxConverted')),
           line(
-            t.remaining,
+            rate == null ? t.remaining : f.stillToPayIls,
             Formatters.currency((widget.totalCents - cents) / 100),
             color: AppColors.danger,
             key: const Key('cashRemaining'),
@@ -168,6 +241,41 @@ class _CashPaymentDialogState extends State<CashPaymentDialog> {
               color: AppColors.primary,
               key: const Key('cashTotalDue'),
             ),
+            if (widget.rates.usable.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Text(f.paidWith, style: const TextStyle(color: AppColors.textSecondary)),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: AppSpacing.sm,
+                children: [
+                  for (final c in ['ILS', ...widget.rates.usable.map((r) => r.currency)])
+                    ChoiceChip(
+                      key: Key('fxCurrency-$c'),
+                      label: Text(c),
+                      selected: _currency == c,
+                      onSelected: (_) => _choose(c),
+                    ),
+                ],
+              ),
+            ],
+            if (rate != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                f.rateLine(rate.currency, rate.rate ?? ''),
+                key: const Key('fxRateLine'),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              Text(
+                [
+                  rate.basis == 'MANUAL' ? f.manualRate : f.autoRate,
+                  f.rateDate(rate.businessDate ?? ''),
+                  if (rate.publishedDate != null) f.publishedOn(rate.publishedDate!, rate.ageDays ?? 0),
+                ].join(' · '),
+                key: const Key('fxRateSource'),
+                style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+              ),
+              Text(f.changeInIls, style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+            ],
             const SizedBox(height: AppSpacing.md),
             TextField(
               key: const Key('cashReceivedField'),
@@ -181,7 +289,7 @@ class _CashPaymentDialogState extends State<CashPaymentDialog> {
                 LengthLimitingTextInputFormatter(10),
               ],
               decoration: InputDecoration(
-                labelText: t.amountReceived,
+                labelText: rate == null ? t.amountReceived : f.amountIn(rate.currency),
                 hintText: t.amountHint,
                 prefixIcon: const Icon(Icons.payments_outlined),
               ),
@@ -189,6 +297,7 @@ class _CashPaymentDialogState extends State<CashPaymentDialog> {
               onSubmitted: (_) => _submit(),
             ),
             const SizedBox(height: AppSpacing.sm),
+            if (rate == null)
             Wrap(
               spacing: AppSpacing.sm,
               runSpacing: AppSpacing.sm,
