@@ -295,4 +295,40 @@ class FxCheckoutApiTest extends ApiTestBase {
                 .andExpect(jsonPath("$.code").value("RATE_UNAVAILABLE"));
         as(other.cashierToken(), get("/api/fx/rates"), null).andExpect(jsonPath("$.rates.length()").value(0));
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.clixsell.pos.sync.PayloadSealer sealer;
+
+    @Test
+    void syncPayloadCarriesTheLockedConversionAndTheReportSumsItPerCurrency() throws Exception {
+        long rate = usdRate("3.20");
+        openShift("500.00", "{\"USD\":0}");
+        long fxSale = jsonLong(sellUsd("100.00", rate, null).andExpect(status().isCreated()).andReturn(), "saleId");
+        long ilsSale = jsonLong(as(shop.cashierToken(), post("/api/sales"), "{\"items\":[{\"productId\":" + product
+                + ",\"quantity\":1}],\"paymentMethod\":\"CASH\"}").andExpect(status().isCreated()).andReturn(), "saleId");
+        String fx = sealer.build("SALE_COMPLETED", fxSale);
+        assertThat(fx).startsWith("{\"schema\":2,").contains("\"cash_currency\":\"USD\"")
+                .contains("\"tendered_foreign_minor\":10000").contains("\"ils_per_unit_ppm\":3200000")
+                .contains("\"converted_ils_minor\":32000").contains("\"change_ils_minor\":12000")
+                .contains("\"tendered_minor\":32000").contains("\"change_minor\":12000");
+        assertThat(sealer.build("SALE_COMPLETED", fxSale)).isEqualTo(fx); // deterministic
+        String ils = sealer.build("SALE_COMPLETED", ilsSale);
+        assertThat(ils).startsWith("{\"schema\":1,").doesNotContain("cash_currency").doesNotContain("\"fx\"");
+        // report (Store Admin only): revenue in ILS = amount due; tendered USD; ILS change
+        String today = db.queryForObject("SELECT substr(completed_at, 1, 10) FROM sales WHERE sale_id = ?", String.class, fxSale);
+        as(shop.cashierToken(), get("/api/reports/fx?from=" + today + "&to=" + today), null).andExpect(status().isForbidden());
+        as(shop.adminToken(), get("/api/reports/fx?from=" + today + "&to=" + today), null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.currencies.length()").value(1))
+                .andExpect(jsonPath("$.currencies[0].currency").value("USD"))
+                .andExpect(jsonPath("$.currencies[0].sales").value(1))
+                .andExpect(jsonPath("$.currencies[0].tendered").value("100.00"))
+                .andExpect(jsonPath("$.currencies[0].convertedIls").value("320.00"))
+                .andExpect(jsonPath("$.currencies[0].revenueIls").value("200.00"))
+                .andExpect(jsonPath("$.currencies[0].changeIls").value("120.00"))
+                .andExpect(jsonPath("$.currencies[0].manualRateSales").value(1))
+                .andExpect(jsonPath("$.totalRevenueIls").value("200.00"));
+        as(other.adminToken(), get("/api/reports/fx?from=" + today + "&to=" + today), null)
+                .andExpect(jsonPath("$.currencies.length()").value(0));
+        as(shop.adminToken(), get("/api/reports/fx?from=" + today + "&to=2000-01-01"), null).andExpect(status().isBadRequest());
+    }
 }

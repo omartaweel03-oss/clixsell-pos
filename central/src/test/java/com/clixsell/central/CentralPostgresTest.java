@@ -86,7 +86,7 @@ class CentralPostgresTest {
 
     @BeforeEach
     void freshInstallation() throws Exception {
-        db.execute("TRUNCATE ingest_audit, quarantined_events, entity_snapshots, financial_records, ingested_events, used_nonces, "
+        db.execute("TRUNCATE fx_sale_payments, ingest_audit, quarantined_events, entity_snapshots, financial_records, ingested_events, used_nonces, "
                 + "installation_keys, installation_stores, installations");
         inst = hex(16);
         key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
@@ -376,7 +376,7 @@ class CentralPostgresTest {
         assertThatThrownBy(() -> db.update("UPDATE installations SET last_applied_outbox_id = 1 WHERE installation_id = ?", inst))
                 .hasMessageContaining("CENTRAL_APPLIED_BACKWARDS");
         SchemaMigrator.migrate(ds);
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM central_schema_version", Long.class)).isEqualTo(1);
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM central_schema_version", Long.class)).isEqualTo(2); // C1, C2
         String real = db.queryForObject("SELECT sha256 FROM central_schema_version WHERE version = 'C1__core'", String.class);
         db.update("UPDATE central_schema_version SET sha256 = ? WHERE version = 'C1__core'", "f".repeat(64));
         try {
@@ -397,5 +397,70 @@ class CentralPostgresTest {
         for (int i = 1; i <= 501; i++) big.add(product(i, 1, i, 1));
         assertThat(send(big).get("stop").get("code").asString()).isEqualTo("BATCH_TOO_LARGE");
         assertThat(count("ingested_events")).isZero();
+    }
+
+    // ── C2: foreign-cash sales (local V10, SALE_COMPLETED schema 2) ───────────────────────────────
+    /** A schema 2 payload as the store seals it: 200.00 ILS due, 100.00 USD at the TEST rate 3.20 = 320.00, change 120.00. */
+    static String fxPayload(long store, long saleId, long converted, long change, String basis, Object publishedId) {
+        return ("{\"schema\":2,\"sale\":{\"sale_id\":%d,\"store_id\":%d,\"status\":\"COMPLETED\",\"total\":\"200\","
+                + "\"shift_id\":7,\"rounding_minor\":0,\"cash_currency\":\"USD\"},\"items\":[],"
+                + "\"payment\":{\"payment_id\":1,\"payment_method\":\"CASH\",\"amount\":\"200\",\"payment_status\":\"PAID\","
+                + "\"paid_at\":\"2026-11-29T10:00:00\",\"tendered_minor\":%d,\"change_minor\":%d},\"receipt\":null,"
+                + "\"fx\":{\"sale_id\":%d,\"store_id\":%d,\"shift_id\":7,\"currency\":\"USD\",\"tendered_foreign_minor\":10000,"
+                + "\"applied_rate_id\":3,\"ils_per_unit_ppm\":3200000,\"rate_basis\":\"%s\",\"rate_business_date\":\"2026-11-29\","
+                + "\"rate_source_text\":\"MANUAL by test.admin\",\"published_rate_id\":%s,\"converted_ils_minor\":%d,"
+                + "\"payable_ils_minor\":20000,\"change_ils_minor\":%d,\"created_at\":\"2026-11-29T10:00:00Z\"}}")
+                .formatted(saleId, store, converted, change, saleId, store, basis, publishedId, converted, change);
+    }
+
+    static Ev fxSale(long id, long store, long saleId, String payload) {
+        return new Ev(id, id - 1, hex(16), store, "SALE", saleId, "SALE_COMPLETED", payload);
+    }
+
+    @Test
+    void foreignCashSale_validatedAndRecordedWithItsLockedRate_onceOnly() throws Exception {
+        JsonNode r = send(List.of(fxSale(1, 1, 10, fxPayload(1, 10, 32000, 12000, "MANUAL", "null")), sale(2, 1, 11)));
+        assertThat(r.get("lastApplied").asLong()).isEqualTo(2);
+        Map<String, Object> row = db.queryForMap("SELECT * FROM fx_sale_payments WHERE installation_id = ?", inst);
+        assertThat(row).containsEntry("currency", "USD").containsEntry("tendered_foreign_minor", 10000L)
+                .containsEntry("ils_per_unit_ppm", 3200000L).containsEntry("converted_ils_minor", 32000L)
+                .containsEntry("payable_ils_minor", 20000L).containsEntry("change_ils_minor", 12000L).containsEntry("sale_id", 10L);
+        assertThat(count("fx_sale_payments")).isEqualTo(1); // the ILS sale (schema 1) has none
+        // a resend is a duplicate: nothing twice
+        JsonNode again = send(List.of(fxSale(1, 1, 10, fxPayload(1, 10, 32000, 12000, "MANUAL", "null"))));
+        assertThat(again.get("duplicates").asInt() + again.get("quarantined").size()).isEqualTo(1);
+        assertThat(count("fx_sale_payments")).isEqualTo(1);
+        assertThatThrownBy(() -> db.update("UPDATE fx_sale_payments SET change_ils_minor = 0 WHERE installation_id = ?", inst))
+                .hasMessageContaining("CENTRAL_RECORD_IMMUTABLE");
+        // the database itself refuses a wrong conversion
+        assertThatThrownBy(() -> db.update("INSERT INTO fx_sale_payments (installation_id, store_id, sale_id, currency, "
+                + "tendered_foreign_minor, ils_per_unit_ppm, rate_basis, rate_business_date, applied_rate_id, rate_source_text, "
+                + "converted_ils_minor, payable_ils_minor, change_ils_minor, outbox_id) VALUES (?, 1, 11, 'USD', 10000, 3200000, "
+                + "'MANUAL', '2026-11-29', 3, 'MANUAL x', 32001, 20000, 12001, 2)", inst)).hasMessageContaining("check constraint");
+    }
+
+    @Test
+    void invalidForeignCashPayloads_stopTheStream_nothingApplied() throws Exception {
+        String[][] bad = {
+                {fxPayload(1, 10, 32001, 12001, "MANUAL", "null"), "INVALID_FX"},              // not the exact conversion
+                {fxPayload(1, 10, 32000, 12010, "MANUAL", "null"), "INVALID_FX"},              // change ≠ converted − due
+                {fxPayload(1, 10, 32000, 12000, "POLICY_AUTO", "null"), "INVALID_FX"},         // automatic rate without its source
+                {fxPayload(1, 10, 32000, 12000, "MANUAL", "5"), "INVALID_FX"},                 // manual rate claiming a source
+                {fxPayload(1, 10, 32000, 12000, "MANUAL", "null").replace("\"tendered_minor\":32000", "\"tendered_minor\":31000"),
+                        "INVALID_FX"},                                                               // payment disagrees
+                {fxPayload(1, 10, 32000, 12000, "MANUAL", "null").replace(",\"fx\":{", ",\"fx_\":{"), "INVALID_FX"}, // fx missing
+                {fxPayload(1, 10, 32000, 12000, "MANUAL", "null").replace("\"schema\":2", "\"schema\":1"), "INVALID_FX"},
+                {fxPayload(1, 10, 32000, 12000, "MANUAL", "null").replace("\"schema\":2", "\"schema\":3"), "UNSUPPORTED_SCHEMA"},
+                {"{\"schema\":1,\"sale\":{\"sale_id\":10,\"store_id\":1,\"cash_currency\":\"USD\"}}", "INVALID_FX"},
+        };
+        for (String[] b : bad) {
+            JsonNode r = send(List.of(fxSale(1, 1, 10, b[0])));
+            assertThat(r.get("stop").get("code").asString()).as(b[0]).isEqualTo(b[1]);
+            assertThat(applied()).isZero();
+            assertThat(count("ingested_events")).isZero();
+            assertThat(count("fx_sale_payments")).isZero();
+        }
+        assertThat(send(List.of(fxSale(1, 1, 10, fxPayload(1, 10, 32000, 12000, "POLICY_AUTO", "4")))).get("lastApplied").asLong())
+                .isEqualTo(1);
     }
 }

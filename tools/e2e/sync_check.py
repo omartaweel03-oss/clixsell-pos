@@ -8,6 +8,7 @@ Scenarios (PLAN §2, §3, §7):
   S1 baseline + two stores in ONE installation (A11 SHARED); store 2 not registered yet -> the whole stream stops
      at its first event (visible to both Store Admins, ownStore true/false), nothing skipped; registered -> resumes.
   S2 live sales / returns in both stores interleaved -> full match (every event, same hash, same store, same order).
+  S2b a USD cash sale and its two-currency shift close -> central validates and records the locked conversion (C2).
   S3 lost acknowledgment (a proxy drops the central answer after the central committed) -> resend, duplicates only.
   S4 central down: selling continues, events wait, status says so; back up -> synchronized.
   S5 store server killed (-9) with unsent events -> restart -> synchronized, nothing lost or doubled.
@@ -266,6 +267,44 @@ try:
     check('S2: new work makes the status "waiting", not synchronized', st['synced'] is False and st['events']['pending'] > 0, st)
     check('S2: synchronized again', run_until(sys_t, ('OK',)) == 'OK')
     full_match('S2 live, two stores', inst)
+
+    # S2b (multi-currency, V10/C2): a USD cash sale in store a, its shift closed in ILS and USD -> the central server
+    # validates and records the locked conversion; nothing differs from the store
+    sa, ca = own['a'], cash[own['a']]
+    c1, _ = http(STORE_PORT, '/api/fx/policies/USD', adm[sa], {'acceptCash': True, 'mode': 'MANUAL_DAILY'}, method='PUT')
+    c2, _ = http(STORE_PORT, '/api/fx/settings', adm[sa], {'ilsChangeUnitMinor': 1}, method='PUT')
+    c3, r = http(STORE_PORT, '/api/fx/rates/manual', adm[sa], {'currency': 'USD', 'rate': '3.20', 'reason': 'E2E test fixture rate',
+                                                             'confirmDeviation': True})
+    rate_id = r and r.get('appliedRateId')
+    c4, d = http(STORE_PORT, '/api/drawers', adm[sa], {'name': 'FX E2E till'})
+    c5, sh = http(STORE_PORT, '/api/shifts', ca, {'drawerId': d and d.get('drawerId'), 'openingCash': 1000, 'foreignOpening': {'USD': 0}})
+    item = {'items': [{'productId': prods[sa][0], 'quantity': 1}], 'paymentMethod': 'CASH', 'cashCurrency': 'USD', 'appliedRateId': rate_id}
+    c6, under = http(STORE_PORT, '/api/sales', ca, dict(item, cashReceivedForeign='0.01'))
+    msg = (under or {}).get('fieldErrors', {}).get('cashReceivedForeign', '')
+    due = round(float(msg.rsplit('still to pay: ', 1)[1].split(' ')[0]) + 0.03, 2) if 'still to pay' in msg else 0
+    usd = int(due / 3.2) + 1
+    c7, fxs = http(STORE_PORT, '/api/sales', ca, dict(item, cashReceivedForeign=str(usd)))
+    fx = (fxs or {}).get('fx') or {}
+    check('S2b: USD sale at the locked test rate 3.20; converted = floor(USD x rate); change = converted - due (ILS)',
+          (c1, c2, c3, c4, c5, c6, c7) == (200, 200, 200, 201, 201, 400, 201) and fx.get('rate') == '3.20'
+          and fx.get('convertedIlsMinor') == usd * 320 and fx.get('changeIlsMinor') == usd * 320 - round(due * 100),
+          (c1, c2, c3, c4, c5, c6, c7, msg, fx))
+    cur = http(STORE_PORT, '/api/shifts/current', ca)[1]['shift']
+    c8, closed = http(STORE_PORT, f"/api/shifts/{sh['shiftId']}/close", ca, {'countedCash': cur['expectedCash'],
+                                                                           'foreignCounts': {'USD': {'counted': usd}}})
+    check('S2b: shift closed with ILS and USD counted (no differences)', c8 == 200 and closed['currencies'][0]['countedMinor'] == usd * 100
+          and closed['currencies'][0]['differenceMinor'] == 0, (c8, closed))
+    check('S2b: synchronized', run_until(sys_t, ('OK',)) == 'OK')
+    full_match('S2b foreign cash', inst)
+    row = psql(f"SELECT currency || '|' || tendered_foreign_minor || '|' || ils_per_unit_ppm || '|' || converted_ils_minor || '|' "
+               f"|| payable_ils_minor || '|' || change_ils_minor FROM fx_sale_payments WHERE installation_id = '{inst}'")
+    local = store_rows("SELECT currency || '|' || tendered_foreign_minor || '|' || ils_per_unit_ppm || '|' || converted_ils_minor || '|' "
+                       "|| payable_ils_minor || '|' || change_ils_minor FROM payment_fx")
+    check('S2b: the central server recorded exactly the store\'s locked conversion (one row)', row == [r[0] for r in local] and len(row) == 1,
+          (row, local))
+    sc = psql(f"SELECT payload->'currencies'->0->>'counted_minor' FROM financial_records WHERE installation_id = '{inst}' "
+              f"AND event_type = 'SHIFT_CLOSED' AND entity_id = {sh['shiftId']}")
+    check('S2b: SHIFT_CLOSED at the central server carries the USD count', sc == [str(usd * 100)], sc)
 
     # S3: lost acknowledgment
     for s in cash: sell(cash[s], prods[s][0])

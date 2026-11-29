@@ -22,7 +22,7 @@ import java.util.List;
 @Component
 public class SchemaMigrator {
 
-    public static final List<String> VERSIONS = List.of("C1__core");
+    public static final List<String> VERSIONS = List.of("C1__core", "C2__fx_payments");
     private static final long LOCK = 0x436c697853656c6cL; // "ClixSell"
 
     public SchemaMigrator(DataSource ds) throws Exception {

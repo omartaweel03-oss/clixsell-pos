@@ -142,6 +142,7 @@ public class IngestService {
         if (payloadStore != null && payloadStore != e.storeId()) {
             throw new Stopped("STORE_MISMATCH", e.outboxId(), "event store " + e.storeId() + ", payload store " + payloadStore);
         }
+        FxRow fx = "SALE_COMPLETED".equals(e.eventType()) ? saleFx(e) : null;
         Integer idUsed = db.queryForObject("SELECT COUNT(*) FROM ingested_events WHERE installation_id = ? AND event_id = ?",
                 Integer.class, inst, e.eventId());
         if (idUsed != null && idUsed > 0) throw new Stopped("EVENT_ID_CONFLICT", e.outboxId(), "event id already used at another position");
@@ -158,6 +159,14 @@ public class IngestService {
                 // the whole transaction (the ingested row too) is rolled back: nothing applied, position unchanged
                 throw new Stopped("FINANCIAL_CONFLICT", e.outboxId(), e.eventType() + " " + e.entityId() + " of store "
                         + e.storeId() + " already recorded by another event");
+            }
+            if (fx != null) {
+                db.update("INSERT INTO fx_sale_payments (installation_id, store_id, sale_id, currency, tendered_foreign_minor, "
+                                + "ils_per_unit_ppm, rate_basis, rate_business_date, applied_rate_id, published_rate_id, rate_source_text, "
+                                + "converted_ils_minor, payable_ils_minor, change_ils_minor, outbox_id) "
+                                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?::date, ?, ?, ?, ?, ?, ?, ?)", inst, e.storeId(), e.entityId(), fx.currency(),
+                        fx.tendered(), fx.ppm(), fx.basis(), fx.businessDate(), fx.appliedRateId(), fx.publishedRateId(), fx.source(),
+                        fx.converted(), fx.payable(), fx.change(), e.outboxId());
             }
         } else {
             db.update("INSERT INTO entity_snapshots (installation_id, store_id, entity_type, entity_id, event_type, outbox_id, payload) "
@@ -192,6 +201,104 @@ public class IngestService {
         } catch (Exception ex) {
             throw new Stopped("INVALID_EVENT", e.outboxId(), "payload is not JSON");
         }
+    }
+
+    record FxRow(String currency, long tendered, long ppm, String basis, String businessDate, long appliedRateId,
+                 Long publishedRateId, String source, long converted, long payable, long change) {
+    }
+
+    private static final Set<String> FOREIGN = Set.of("USD", "EUR", "JOD");
+    private static final Pattern DATE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
+
+    /**
+     * C2: a SALE_COMPLETED payload. Schema 1 (or none) is an ILS sale and must not carry foreign cash. Schema 2 is the
+     * local V10 payload: a foreign-cash sale carries its locked conversion, checked here exactly as the store's database
+     * checked it (floor conversion, change = converted − amount due, the payment's ILS values, the rate's attribution).
+     * Anything else STOPs the stream (never a silent acceptance); returns the row to record, or null for an ILS sale.
+     */
+    FxRow saleFx(Event e) {
+        JsonNode p;
+        try {
+            p = json.readTree(e.payload());
+        } catch (Exception ex) {
+            throw new Stopped("INVALID_EVENT", e.outboxId(), "payload is not JSON");
+        }
+        JsonNode schema = p.get("schema");
+        int version = schema == null || schema.isNull() ? 1 : schema.isInt() ? schema.asInt() : -1;
+        JsonNode sale = p.path("sale");
+        JsonNode cur = sale.get("cash_currency");
+        String currency = cur == null || cur.isNull() ? "ILS" : cur.isString() ? cur.asString() : "?";
+        if (version == 1) {
+            if (p.has("fx") || !"ILS".equals(currency)) {
+                throw new Stopped("INVALID_FX", e.outboxId(), "a schema 1 sale is an ILS sale without foreign cash");
+            }
+            return null;
+        }
+        if (version != 2) throw new Stopped("UNSUPPORTED_SCHEMA", e.outboxId(), "SALE_COMPLETED schema " + schema);
+        JsonNode fx = p.get("fx");
+        if ("ILS".equals(currency)) {
+            if (fx != null && !fx.isNull()) throw new Stopped("INVALID_FX", e.outboxId(), "an ILS sale carries foreign cash");
+            return null;
+        }
+        String why = null;
+        try {
+            JsonNode pay = p.path("payment");
+            if (!FOREIGN.contains(currency)) why = "currency";
+            else if (fx == null || !fx.isObject()) why = "fx missing";
+            else if (!currency.equals(text(fx, "currency"))) why = "fx currency";
+            else if (integer(fx, "sale_id") != e.entityId() || integer(sale, "sale_id") != e.entityId()) why = "fx sale";
+            else if (integer(fx, "store_id") != e.storeId()) why = "fx store";
+            else if (sale.get("shift_id") == null || sale.get("shift_id").isNull() || integer(fx, "shift_id") != integer(sale, "shift_id")) {
+                why = "fx shift";
+            } else {
+                long tendered = integer(fx, "tendered_foreign_minor");
+                long ppm = integer(fx, "ils_per_unit_ppm");
+                long converted = integer(fx, "converted_ils_minor");
+                long payable = integer(fx, "payable_ils_minor");
+                long change = integer(fx, "change_ils_minor");
+                String basis = text(fx, "rate_basis");
+                JsonNode pub = fx.get("published_rate_id");
+                Long published = pub == null || pub.isNull() ? null : integer(fx, "published_rate_id");
+                String date = text(fx, "rate_business_date");
+                String source = text(fx, "rate_source_text");
+                long units = "JOD".equals(currency) ? 1000 : 100;
+                if (tendered < 1 || tendered > 1_000_000_000L || ppm < 1 || ppm > 10_000_000L) why = "fx bounds";
+                else if (converted != Math.multiplyExact(Math.multiplyExact(tendered, ppm), 100L) / (1_000_000L * units)) why = "fx conversion";
+                else if (payable <= 0 || change < 0 || change != converted - payable) why = "fx change";
+                else if (!"POLICY_AUTO".equals(basis) && !"MANUAL".equals(basis)) why = "fx basis";
+                else if (("POLICY_AUTO".equals(basis)) != (published != null)) why = "fx attribution";
+                else if (date == null || !DATE.matcher(date).matches()) why = "fx date";
+                else if (source == null || source.length() < 3 || source.length() > 200) why = "fx source";
+                else if (!"CASH".equals(text(pay, "payment_method"))) why = "payment method";
+                else if (minor(text(pay, "amount")) != payable) why = "payment amount";
+                else if (integer(pay, "tendered_minor") != converted || integer(pay, "change_minor") != change) why = "payment tender";
+                else if (minor(text(sale, "total")) + integer(sale, "rounding_minor") != payable) why = "amount due";
+                else return new FxRow(currency, tendered, ppm, basis, date, integer(fx, "applied_rate_id"), published, source,
+                            converted, payable, change);
+            }
+        } catch (RuntimeException ex) {
+            if (ex instanceof Stopped s) throw s;
+            why = "fx fields";
+        }
+        throw new Stopped("INVALID_FX", e.outboxId(), why);
+    }
+
+    private static long integer(JsonNode n, String field) {
+        JsonNode v = n.get(field);
+        if (v == null || !v.isIntegralNumber()) throw new IllegalArgumentException(field);
+        return v.asLong();
+    }
+
+    private static String text(JsonNode n, String field) {
+        JsonNode v = n.get(field);
+        if (v == null || v.isNull()) return null;
+        return v.isString() ? v.asString() : v.isNumber() ? v.asString() : null;
+    }
+
+    /** An exact decimal amount of ILS (string as the store seals REAL values) in agorot. */
+    private static long minor(String amount) {
+        if (amount == null) throw new IllegalArgumentException("amount");
+        return new java.math.BigDecimal(amount).movePointRight(2).setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact();
     }
 
     /** The store named inside the payload (top level, or the sale of a SALE_COMPLETED payload), if any. */

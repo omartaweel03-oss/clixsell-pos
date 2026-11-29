@@ -65,8 +65,13 @@ public class PayloadSealer {
         if (sale == null || !"COMPLETED".equals(sale.get("status"))) {
             throw new IllegalStateException("Sale " + entityId + " is not a completed sale; its event cannot be sealed");
         }
+        // V10: an ILS sale keeps schema 1, byte for byte as before; a foreign-cash sale is schema 2 with its currency
+        // and the locked conversion (payment_fx), which the central service validates (C2)
+        String currency = db.queryForObject("SELECT cash_currency FROM sales WHERE sale_id = ?", String.class, entityId);
+        boolean foreign = !"ILS".equals(currency);
+        if (foreign) sale.put("cash_currency", currency);
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("schema", 1);
+        out.put("schema", foreign ? 2 : 1);
         out.put("sale", exact(sale));
         List<Map<String, Object>> items = new ArrayList<>();
         for (Map<String, Object> i : db.queryForList("SELECT sale_item_id, product_id, product_name, barcode, quantity, unit_price, "
@@ -78,6 +83,13 @@ public class PayloadSealer {
         out.put("payment", exact(one("SELECT payment_id, payment_method, amount, payment_status, paid_at, tendered_minor, change_minor "
                 + "FROM payments WHERE sale_id = ?", entityId)));
         out.put("receipt", exact(one("SELECT receipt_id, qr_code_value, issued_at FROM receipts WHERE sale_id = ?", entityId)));
+        if (foreign) {
+            Map<String, Object> fx = one("SELECT sale_id, store_id, shift_id, currency, tendered_foreign_minor, applied_rate_id, "
+                    + "ils_per_unit_ppm, rate_basis, rate_business_date, rate_source_text, published_rate_id, converted_ils_minor, "
+                    + "payable_ils_minor, change_ils_minor, created_at FROM payment_fx WHERE sale_id = ?", entityId);
+            if (fx == null) throw new IllegalStateException("Foreign-cash sale " + entityId + " has no locked conversion");
+            out.put("fx", exact(fx));
+        }
         try {
             return json.writeValueAsString(out);
         } catch (Exception e) {
