@@ -53,10 +53,15 @@ const click = async (p, name, wait = 1300, nth = 0) => {
 };
 /** A chip / toggle by its exact label (its semantics role differs between Flutter versions). */
 const chip = async (p, label, wait = 900) => {
-  const byRole = p.getByRole('button', { name: label, exact: true });
-  if (await byRole.count()) await byRole.first().click({ timeout: 8000 });
-  else await p.locator('flt-semantics-host').getByText(label, { exact: true }).first().click({ timeout: 8000 });
-  await p.waitForTimeout(wait);
+  for (const role of ['button', 'checkbox', 'radio', 'tab', 'switch', 'option']) {
+    const l = p.getByRole(role, { name: label, exact: true });
+    if (await l.count()) { await l.first().click({ timeout: 8000 }); await p.waitForTimeout(wait); return; }
+  }
+  const t = p.locator(`flt-semantics-host [aria-label="${label}"], flt-semantics-host flt-semantics:text-is("${label}")`);
+  if (await t.count()) { await t.first().click({ timeout: 8000, force: true }); await p.waitForTimeout(wait); return; }
+  const roles = await p.evaluate(() => [...document.querySelectorAll('flt-semantics-host [role]')].map(e => e.getAttribute('role') + ':' +
+    (e.getAttribute('aria-label') || e.textContent || '').slice(0, 20)).join(' | '));
+  throw new Error(`chip ${label} not found; roles: ${roles.slice(0, 600)}`);
 };
 const tile = async (p, text, wait = 900) => {
   const box = p.locator('flt-semantics-host input').first();
@@ -169,9 +174,9 @@ async function step(area, action, fn) {
     await p.mouse.wheel(0, 3000); await p.waitForTimeout(1200);
     const t = await txt(p);
     const f = await shot(p, 'admin_fx_settings');
-    rec('5 Store Admin', 'panel: Foreign currencies, USD rate 3.2345, unverified provider stated', 'all present',
-      ['Foreign currencies', '1 USD = 3.2345 ILS', 'official source was not verified'].map(x => t.includes(x)).join(','),
-      ['Foreign currencies', '1 USD = 3.2345 ILS', 'official source was not verified'].every(x => t.includes(x)), f);
+    rec('5 Store Admin', 'panel: Foreign currencies, USD rate 3.2345, provider stated', 'all present',
+      ['Foreign currencies', '1 USD = 3.2345 ILS', 'Bank of Israel representative rates'].map(x => t.includes(x)).join(','),
+      ['Foreign currencies', '1 USD = 3.2345 ILS', 'Bank of Israel representative rates'].every(x => t.includes(x)), f);
   });
   rec('Browser', 'no page errors / no 5xx (Store Admin)', '0 / 0', `${st.errors.length} / ${st.bad.length}`, st.errors.length === 0 && st.bad.length === 0);
   await ctx.close();

@@ -85,8 +85,8 @@ class FxStrings {
   String get save => _t('Save', 'حفظ');
   String get changeUnit => _t('Smallest ILS coin for change', 'أصغر عملة شيكل للباقي');
   String get providerNote => _t(
-    'Automatic published rates are not fetched yet: the official source was not verified. Use manual daily rates.',
-    'لا تُجلب الأسعار المنشورة تلقائياً بعد: لم يتم التحقق من المصدر الرسمي. استخدم الأسعار اليدوية اليومية.',
+    'Published reference rates: Bank of Israel representative rates, fetched by the store server only when the System Admin enables it. Without them, enter a manual rate each day.',
+    'الأسعار المرجعية المنشورة: السعر اليمثّل لبنك إسرائيل، يجلبه خادم المتجر فقط عندما يفعّله مدير النظام. بدونها أدخل سعراً يدوياً كل يوم.',
   );
 
   // ── report ──
