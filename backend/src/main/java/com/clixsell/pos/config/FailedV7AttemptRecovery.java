@@ -32,6 +32,7 @@ public class FailedV7AttemptRecovery {
             clearRolledBackAttempt(flyway);
             clearRolledBackV8Attempt(flyway);
             clearRolledBackV9Attempt(flyway);
+            clearRolledBackV10Attempt(flyway);
             flyway.migrate();
         };
     }
@@ -84,6 +85,23 @@ public class FailedV7AttemptRecovery {
             }
         } catch (Exception e) {
             throw new IllegalStateException("Could not check the schema history for a failed V9 attempt: " + e.getMessage(), e);
+        }
+    }
+
+    /** Same rule for V10: only a failed V10 row, only when nothing of V10 exists. @return true when removed */
+    public static boolean clearRolledBackV10Attempt(Flyway flyway) {
+        String table = flyway.getConfiguration().getTable();
+        try (Connection c = flyway.getConfiguration().getDataSource().getConnection()) {
+            if (!db.migration.V10__multi_currency.failedAttemptLeftNoChanges(c, table)) return false;
+            try (PreparedStatement s = c.prepareStatement(
+                    "DELETE FROM \"" + table.replace("\"", "\"\"") + "\" WHERE version = '10' AND success = 0")) {
+                int n = s.executeUpdate();
+                log.warn("A failed V10 migration attempt was rolled back completely (no V10 change in the database); "
+                        + "removed its failed history entry ({} row) so V10 can run again with a new backup", n);
+                return n > 0;
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not check the schema history for a failed V10 attempt: " + e.getMessage(), e);
         }
     }
 }

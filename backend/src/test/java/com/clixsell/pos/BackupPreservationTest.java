@@ -41,7 +41,8 @@ class BackupPreservationTest {
             UpgradeToSalesVersionTest.class, BackupApiTest.class, PurchaseMigrationTest.class,
             com.clixsell.pos.backup.BackupWalSnapshotTest.class,
             com.clixsell.pos.v7.V7MigrationValidationTest.class, com.clixsell.pos.v9.V9MigrationValidationTest.class,
-            com.clixsell.pos.backup.BackupDownloadApiTest.class, com.clixsell.pos.backup.RestoreToolTest.class);
+            com.clixsell.pos.backup.BackupDownloadApiTest.class, com.clixsell.pos.backup.RestoreToolTest.class,
+            com.clixsell.pos.v10.V10MigrationValidationTest.class);
 
     private final Random random = new Random();
 

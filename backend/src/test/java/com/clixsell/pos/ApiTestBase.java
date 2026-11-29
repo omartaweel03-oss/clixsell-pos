@@ -95,6 +95,12 @@ public abstract class ApiTestBase {
             try (java.sql.Statement s = c.createStatement()) {
                 s.execute("PRAGMA defer_foreign_keys = ON");
                 // V8 sync tables first (they reference stores); the installation row and sync_state stay, reset
+                // V10 multi-currency rows (they reference sales, shifts, users and stores)
+                for (String table : List.of("sale_fx_marker", "payment_fx", "shift_currency_cash", "store_applied_rates",
+                        "fx_published_rates", "store_fx_policy", "store_fx_settings", "fx_audit")) {
+                    s.executeUpdate("DELETE FROM " + table);
+                }
+                s.executeUpdate("DELETE FROM sqlite_sequence WHERE name IN ('store_applied_rates', 'fx_published_rates', 'fx_audit')");
                 for (String table : List.of("sync_attempt_log", "sync_outbox", "sync_baseline")) {
                     s.executeUpdate("DELETE FROM " + table);
                 }

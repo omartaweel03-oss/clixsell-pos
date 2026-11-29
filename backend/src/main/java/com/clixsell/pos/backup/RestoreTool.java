@@ -33,8 +33,8 @@ import java.util.Map;
  */
 public final class RestoreTool {
 
-    /** The newest schema this program knows (Flyway migrations V1…V9); RestoreToolTest checks it against the classpath. */
-    static final int LATEST_SCHEMA = 9;
+    /** The newest schema this program knows (Flyway migrations V1…V10); RestoreToolTest checks it against the classpath. */
+    static final int LATEST_SCHEMA = 10;
 
     private RestoreTool() {
     }
