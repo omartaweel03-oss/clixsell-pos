@@ -661,6 +661,14 @@ class FakeProductBackend {
         ],
       });
     }
+    final dl = RegExp(r'^/api/admin/backups/([^/]+)/download$').firstMatch(path);
+    if (dl != null && method == 'GET') {
+      final name = Uri.decodeComponent(dl.group(1)!);
+      if (!backups.any((b) => b['fileName'] == name)) {
+        return _error(404, 'BACKUP_NOT_FOUND', 'No such backup');
+      }
+      return http.Response.bytes(utf8.encode('SQLite format 3 $name'), 200);
+    }
     if (path == '/api/admin/backups' && method == 'POST') {
       final n = backups.length + 1;
       final backup = {

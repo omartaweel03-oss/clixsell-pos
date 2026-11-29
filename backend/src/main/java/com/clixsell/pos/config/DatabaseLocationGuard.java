@@ -157,6 +157,11 @@ public class DatabaseLocationGuard implements BeanFactoryPostProcessor, Environm
         return new Decision(file, true, 0);
     }
 
+    /** Public view of {@link #sqliteFile} (the server lock, M5.3). */
+    public static Path sqliteFileOf(String url) {
+        return sqliteFile(url);
+    }
+
     /** The database file of a SQLite JDBC URL as an absolute path; null for in-memory or other databases. */
     static Path sqliteFile(String url) {
         if (url == null || !url.startsWith("jdbc:sqlite:")) return null;

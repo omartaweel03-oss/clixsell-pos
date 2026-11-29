@@ -54,3 +54,5 @@ backend/*.db
 # Database backups (Settings → Backup): never in Git
 backend/backups/
 **/backups/*.db
+# the running server's lock file (M5.3)
+*.server-lock

@@ -36,10 +36,12 @@ import java.util.stream.Stream;
  * the database). The new file is then opened read-only and checked with
  * {@code PRAGMA integrity_check}; a file that fails is deleted.
  *
- * <p>Safety: file names are made by the server only (date and time), the API
- * never takes a file name or path (no download, delete or restore), and only
- * files named like a backup are listed. The active database is never replaced:
- * restoring is a manual step (see INVENTORY_MODULE.md).
+ * <p>Safety: file names are made by the server only (date and time). The only
+ * name the API accepts is that of a listed backup, for download (M5.3, approval
+ * A7): exactly the backup-name pattern, in the backup folder, a regular file and
+ * not a link. Nothing is deleted. The active database is never replaced by the
+ * server: restoring is the offline tool {@code restore} (RestoreTool), with the
+ * server stopped.
  */
 @Service
 public class BackupService {
@@ -80,6 +82,18 @@ public class BackupService {
         log.info("Database backup created: {}", file.getFileName());
         BackupInfo saved = describe(file);
         return new BackupInfo(saved.fileName(), saved.sizeBytes(), saved.createdAt(), integrity, rows);
+    }
+
+    /** M5.3: a listed backup by its exact name, for download; anything else is "not found". */
+    public Path locate(String name) {
+        if (name == null || !BACKUP_NAME.matcher(name).matches() || !Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) {
+            throw new com.clixsell.pos.common.NotFoundException("BACKUP_NOT_FOUND", "No such backup");
+        }
+        Path file = folder.resolve(name).normalize();
+        if (!file.getParent().equals(folder) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new com.clixsell.pos.common.NotFoundException("BACKUP_NOT_FOUND", "No such backup");
+        }
+        return file;
     }
 
     /** The backups in the folder, newest first (only files named like a backup). */

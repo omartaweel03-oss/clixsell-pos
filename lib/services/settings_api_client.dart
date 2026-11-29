@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../models/backup_info.dart';
 import '../models/store_info.dart';
 import '../models/sync_status.dart';
@@ -73,4 +75,10 @@ class SettingsApiClient {
   Future<SyncStatus> syncStatus() async => SyncStatus.fromJson(
     await _http.get('/sync/status') as Map<String, dynamic>,
   );
+
+  /// M5.3: one listed backup file (System Admin).
+  Future<Uint8List> downloadBackup(String fileName) async =>
+      (await _http.getBytes(
+        '/admin/backups/${Uri.encodeComponent(fileName)}/download',
+      )).bytes;
 }
