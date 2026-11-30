@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_strings.dart';
+import '../../l10n/favorite_strings.dart';
 import '../../l10n/checkout_strings.dart';
 import '../../models/product.dart';
 import '../../models/product_category.dart';
@@ -90,28 +91,35 @@ class PosProductsPanel extends StatelessWidget {
     required this.onCategory,
     required this.onAdd,
     required this.cart,
+    this.favoritesSelected = false,
+    this.onFavorites,
   });
 
   final List<Product> products;
   final List<ProductCategory> categories;
   final ProductCategory? selectedCategory;
   final ValueChanged<ProductCategory?> onCategory;
+
+  /// The "Favorites" filter (right after "All"); null = not offered.
+  final bool favoritesSelected;
+  final VoidCallback? onFavorites;
   final ValueChanged<Product> onAdd;
   final PosCart cart;
 
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
-    Widget tab(String label, ProductCategory? value) {
-      final selected = selectedCategory == value;
+    final f = FavoriteStrings.of(context);
+    Widget chip({required Key key, required String label, required bool selected, required VoidCallback onTap, IconData? icon}) {
       return Padding(
         padding: const EdgeInsetsDirectional.only(end: AppSpacing.sm),
         child: ChoiceChip(
-          key: Key('category-${value?.name ?? 'all'}'),
+          key: key,
+          avatar: icon == null ? null : Icon(icon, size: 18, color: selected ? Colors.white : AppColors.warning),
           label: Text(label),
           selected: selected,
           showCheckmark: false,
-          onSelected: (_) => onCategory(value),
+          onSelected: (_) => onTap(),
           selectedColor: AppColors.primary,
           labelStyle: TextStyle(
             color: selected ? Colors.white : AppColors.textSecondary,
@@ -125,6 +133,13 @@ class PosProductsPanel extends StatelessWidget {
       );
     }
 
+    Widget tab(String label, ProductCategory? value) => chip(
+      key: Key('category-${value?.name ?? 'all'}'),
+      label: label,
+      selected: !favoritesSelected && selectedCategory == value,
+      onTap: () => onCategory(value),
+    );
+
     return PosPanel(
       title: s.categoriesProducts,
       child: Column(
@@ -135,6 +150,14 @@ class PosProductsPanel extends StatelessWidget {
             child: Row(
               children: [
                 tab(s.allTab, null),
+                if (onFavorites != null)
+                  chip(
+                    key: const Key('category-favorites'),
+                    label: f.filter,
+                    icon: Icons.star_rounded,
+                    selected: favoritesSelected,
+                    onTap: onFavorites!,
+                  ),
                 for (final c in categories) tab(c.label(arabic: s.isArabic), c),
               ],
             ),
@@ -144,7 +167,9 @@ class PosProductsPanel extends StatelessWidget {
             child: products.isEmpty
                 ? Center(
                     child: Text(
-                      s.noProductsFound,
+                      favoritesSelected ? f.filterEmpty : s.noProductsFound,
+                      key: const Key('posProductsEmpty'),
+                      textAlign: TextAlign.center,
                       style: const TextStyle(color: AppColors.textSecondary),
                     ),
                   )

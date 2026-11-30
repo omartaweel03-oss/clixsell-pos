@@ -17,7 +17,6 @@ import '../../widgets/min_width_scroll.dart';
 import '../../services/shift_api_client.dart';
 import '../shifts/pos_shift_bar.dart';
 import '../../services/favorite_api_client.dart';
-import '../favorites/favorites_dialog.dart';
 import '../../models/product_package.dart';
 import '../../services/package_api_client.dart';
 import 'package_choice_dialog.dart';
@@ -50,7 +49,7 @@ class PosPage extends StatefulWidget {
   /// Cash shifts (store upgrade, features 1–2); null = no shift bar (e.g. in tests).
   final ShiftApiClient? shifts;
 
-  /// POS favorites (feature 5); null = no favorites strip.
+  /// POS favorites (feature 5); null = no Favorites filter.
   final FavoriteApiClient? favorites;
 
   /// Cartons / boxes (feature 6); null = pieces only.
@@ -70,6 +69,10 @@ class _PosPageState extends State<PosPage> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   ProductCategory? _category;
+
+  /// The "Favorites" filter next to "All": only the Store Admin's favorites, in their order.
+  /// Exclusive with [_category] (All = neither).
+  bool _favoritesOnly = false;
   bool _busy = false;
 
   /// The POS has its own messenger so messages appear above the action bar
@@ -139,7 +142,7 @@ class _PosPageState extends State<PosPage> {
       final ids = await api.list();
       if (mounted) setState(() => _favoriteIds = ids);
     } catch (_) {
-      // no favorites strip; the product grid works as before
+      // no favorites: the Favorites filter shows its empty message; the grid works as before
     }
   }
 
@@ -188,14 +191,19 @@ class _PosPageState extends State<PosPage> {
 
   List<Product> _visibleProducts(List<Product> all) {
     final q = _search.text.trim().toLowerCase();
-    return all.where((p) {
-      if (_category != null && p.category != _category) return false;
-      if (q.isEmpty) return true;
-      return p.name.toLowerCase().contains(q) ||
-          p.barcode.contains(q) ||
-          p.category.labelEn.toLowerCase().contains(q) ||
-          p.category.labelAr.contains(q);
-    }).toList();
+    bool matches(Product p) =>
+        q.isEmpty ||
+        p.name.toLowerCase().contains(q) ||
+        p.barcode.contains(q) ||
+        p.category.labelEn.toLowerCase().contains(q) ||
+        p.category.labelAr.contains(q);
+    if (_favoritesOnly) {
+      // the Store Admin's order; favorites that no longer exist are skipped
+      return [
+        for (final id in _favoriteIds) ...all.where((p) => p.id == id && matches(p)),
+      ];
+    }
+    return all.where((p) => (_category == null || p.category == _category) && matches(p)).toList();
   }
 
   Future<void> _reloadProducts() async {
@@ -550,7 +558,17 @@ class _PosPageState extends State<PosPage> {
       products: products,
       categories: categories,
       selectedCategory: _category,
-      onCategory: (c) => setState(() => _category = c),
+      onCategory: (c) => setState(() {
+        _category = c;
+        _favoritesOnly = false;
+      }),
+      favoritesSelected: _favoritesOnly,
+      onFavorites: widget.favorites == null
+          ? null
+          : () => setState(() {
+              _favoritesOnly = true;
+              _category = null;
+            }),
       onAdd: _add,
       cart: cart,
     );
@@ -652,22 +670,7 @@ class _PosPageState extends State<PosPage> {
                       const SizedBox(width: AppSpacing.lg),
                       Expanded(flex: 5, child: invoicePanel()),
                       const SizedBox(width: AppSpacing.lg),
-                      Expanded(
-                        flex: 6,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            PosFavoritesStrip(
-                              products: [
-                                for (final id in _favoriteIds)
-                                  ...store.products.where((p) => p.id == id),
-                              ],
-                              onAdd: _add,
-                            ),
-                            Expanded(child: productsPanel),
-                          ],
-                        ),
-                      ),
+                      Expanded(flex: 6, child: productsPanel),
                     ],
                   ),
                 ),

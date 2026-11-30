@@ -517,7 +517,14 @@ class FakeProductBackend {
         'cashRoundingMinor': cashRoundingMinor,
       });
     }
-    if (path == '/api/favorites' && method == 'GET') {
+    if (path == '/api/favorites' && method == 'PUT') {
+      // as the real server: the Store Admin saves the complete new list, in order (at most 40)
+      if (role != 'STORE_ADMIN') return _forbidden();
+      final ids = [for (final v in (body()['productIds'] as List? ?? const [])) (v as num).toInt()];
+      if (ids.length > 40) return _error(400, 'VALIDATION_FAILED', 'At most 40 favorites');
+      favoriteIds = ids;
+    }
+    if (path == '/api/favorites' && (method == 'GET' || method == 'PUT')) {
       if (role == 'SYSTEM_ADMIN') return _forbidden();
       return _json(200, [
         for (var i = 0; i < favoriteIds.length; i++)
