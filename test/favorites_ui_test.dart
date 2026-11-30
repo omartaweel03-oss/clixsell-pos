@@ -114,23 +114,5 @@ void main() {
     expect(find.text('1. Milk'), findsOneWidget);
   });
 
-  testWidgets('POS strip: favorites in order, one tap adds; Arabic right to left', (tester) async {
-    final added = <String>[];
-    await _pump(
-      tester,
-      PosFavoritesStrip(products: [_products[1], _products[0]], onAdd: (p) => added.add(p.name)),
-      locale: const Locale('ar'),
-    );
-    expect(find.text('المفضلة'), findsOneWidget);
-    final bread = tester.getCenter(_k('posFavorite-2'));
-    final milk = tester.getCenter(_k('posFavorite-1'));
-    expect(bread.dx, greaterThan(milk.dx)); // first favorite on the right (RTL)
-    await _tap(tester, _k('posFavorite-2'));
-    expect(added, ['Bread']);
-  });
-
-  testWidgets('no favorites: nothing is shown', (tester) async {
-    await _pump(tester, PosFavoritesStrip(products: const [], onAdd: (_) {}));
-    expect(_k('posFavorites'), findsNothing);
-  });
+  // The POS side (the Favorites filter next to "All") is tested in pos_favorites_filter_test.dart.
 }

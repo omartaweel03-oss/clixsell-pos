@@ -46,6 +46,15 @@ const click = async (p, name, wait = 1300, nth = 0) => {
 const closeReceipt = async p => {
   await p.getByRole('button', { name: 'New Invoice', exact: true }).last().click({ timeout: 8000 }); await p.waitForTimeout(1200);
 };
+/** A filter chip by its exact label (its semantics role differs between Flutter versions). */
+const chip = async (p, label, wait = 900) => {
+  for (const role of ['button', 'checkbox', 'radio', 'tab', 'switch', 'option']) {
+    const l = p.getByRole(role, { name: label, exact: true });
+    if (await l.count()) { await l.first().click({ timeout: 8000 }); await p.waitForTimeout(wait); return; }
+  }
+  await p.locator('flt-semantics-host').getByText(label, { exact: true }).first().click({ timeout: 8000 });
+  await p.waitForTimeout(wait);
+};
 const tile = async (p, text, wait = 900) => {
   const box = p.locator('flt-semantics-host input').first();
   await box.click({ timeout: 8000 }); await p.keyboard.press('Control+A'); await p.keyboard.press('Backspace');
@@ -114,11 +123,14 @@ async function clickShiftRow(p, n) {
     const s = one("select opening_cash_minor || '/' || status from cash_shifts order by shift_id desc limit 1");
     rec('Shift', 'shift OPEN with 100.00 in the database', '10000/OPEN', s, s === '10000/OPEN', f);
   });
-  await step('Favorites', 'favorites strip, in the Store Admin order', async () => {
+  await step('Favorites', 'Favorites filter next to All, in the Store Admin order', async () => {
+    await chip(p, 'Favorites', 1200);
     const t = await txt(p);
     const i = [t.indexOf('SO Olive Oil 1L'), t.indexOf('SO Water 0.5L'), t.indexOf('SO Television')];
-    rec('Favorites', 'strip shows the 3 favorites', 'Favorites + 3 names', i.every(x => x >= 0), t.includes('Favorites') && i.every(x => x >= 0),
+    rec('Favorites', 'the Favorites filter shows the 3 favorites in order', 'Favorites + 3 names in order',
+      i.join(','), t.includes('Favorites') && i.every(x => x >= 0) && i[0] < i[1] && i[1] < i[2],
       await shot(p, 'pos_shift_open_favorites'));
+    await chip(p, 'All', 1000);
   });
   await step('Carton', 'piece or carton?', async () => {
     await tile(p, 'SO Water 0.5L', 1200);

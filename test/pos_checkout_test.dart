@@ -243,7 +243,7 @@ void main() {
     (Size(1024, 600), Locale('ar')),
   ]) {
     testWidgets('at $size ${locale.languageCode}: Cheque reachable, footer + Complete always visible, '
-        '40 favorites reachable, cash footer = rounded amount due', (tester) async {
+        '40 favorites reachable in the Favorites filter, cash footer = rounded amount due', (tester) async {
       final backend = _backend()..cashRoundingMinor = 10;
       for (var i = 0; i < 15; i++) {
         backend.seed(name: 'Fav $i', barcode: '3${'$i'.padLeft(7, '0')}', price: 2, quantity: 50, minStock: 1);
@@ -277,10 +277,10 @@ void main() {
       expect(b.left, greaterThanOrEqualTo(0));
       expect(b.right, lessThanOrEqualTo(size.width));
       expect(_k('completeSaleButton').hitTestable(), findsOneWidget);
-      // the favorites strip scrolls on its own: the last favorite can be reached and tapped
-      expect(_k('posFavorites'), findsOneWidget);
-      final last = _k('posFavorite-${backend.favoriteIds.last}');
-      await tester.dragUntilVisible(last, _k('posFavorites'), Offset(locale.languageCode == 'ar' ? 300 : -300, 0));
+      // the Favorites filter (next to All): the grid scrolls on its own; the last favorite can be reached and tapped
+      await _tap(tester, 'category-favorites');
+      final last = _k('posProduct-${backend.favoriteIds.last}');
+      await tester.dragUntilVisible(last, find.byType(GridView), const Offset(0, -300));
       await tester.pumpAndSettle();
       expect(last.hitTestable(), findsWidgets);
       expect(tester.takeException(), isNull);

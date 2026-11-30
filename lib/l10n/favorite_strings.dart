@@ -23,7 +23,12 @@ class FavoriteStrings {
   String get cancel => _t('Cancel', 'إلغاء');
   String get remove => _t('Remove', 'إزالة');
   String get saved => _t('POS favorites saved', 'حُفظت مفضلة نقطة البيع');
-  String get strip => _t('Favorites', 'المفضلة');
+  /// The POS product filter next to "All".
+  String get filter => _t('Favorites', 'المفضلة');
+  String get filterEmpty => _t(
+    'No favorite products yet. The Store Admin chooses them in Products → POS favorites.',
+    'لا توجد منتجات مفضلة بعد. يختارها مدير المتجر من المنتجات ← مفضلة نقطة البيع.',
+  );
   String max(int n) => _t('At most $n favorites.', 'الحد الأقصى $n منتجاً.');
   String get moveUp => _t('Move up', 'تحريك للأعلى');
   String get moveDown => _t('Move down', 'تحريك للأسفل');
