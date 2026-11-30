@@ -1,5 +1,6 @@
 import '../../services/package_api_client.dart';
 import 'product_packages_card.dart';
+import 'stock_history_card.dart';
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_strings.dart';
@@ -31,7 +32,11 @@ class ProductDetailsPage extends StatefulWidget {
     required this.onBack,
     required this.onEdit,
     this.packages,
+    this.showStockHistory = false,
   });
+
+  /// M5.1: show the stock movements card (the app shell turns it on).
+  final bool showStockHistory;
 
   /// Cartons / boxes of the product (Store Admin; null = not shown).
   final PackageApiClient? packages;
@@ -119,15 +124,15 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
         onDelete: () => _delete(product),
       );
       final packages = widget.packages;
-      body = packages == null
-          ? details
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                details,
-                ProductPackagesCard(api: packages, productId: product.id),
-              ],
-            );
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          details,
+          if (packages != null) ProductPackagesCard(api: packages, productId: product.id),
+          // M5.1: stock movements (manual changes with reasons, sales, returns)
+          if (widget.showStockHistory) StockHistoryCard(productId: product.id),
+        ],
+      );
     }
 
     return LayoutBuilder(

@@ -114,6 +114,10 @@ public class Sale {
     @Column(name = "rounding_minor", nullable = false)
     private long roundingMinor = 0;
 
+    /** V10: the currency of the cash handed over (ILS, or one foreign currency for the whole invoice). */
+    @Column(name = "cash_currency", nullable = false)
+    private String cashCurrency = "ILS";
+
     @OneToMany(mappedBy = "sale", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("saleItemId")
     private List<SaleItem> items = new ArrayList<>();
@@ -290,6 +294,22 @@ public class Sale {
     /** What the customer pays: total + cash rounding, in agorot. */
     public long payableMinor() {
         return totalMinor() + roundingMinor;
+    }
+
+    public String getCashCurrency() {
+        return cashCurrency;
+    }
+
+    /**
+     * V10: a completed CASH sale paid with foreign cash. Its payment records the converted ILS value handed over and the
+     * ILS change (converted − amount due); the payment amount itself stays the amount due.
+     */
+    public void recordForeignCash(String currency, long convertedIlsMinor, long changeIlsMinor) {
+        if (getPaymentMethod() != PaymentMethod.CASH || payments.size() != 1 || convertedIlsMinor - changeIlsMinor != payableMinor()) {
+            throw new IllegalStateException("Foreign cash needs one CASH payment of the amount due");
+        }
+        this.cashCurrency = currency;
+        payments.get(0).recordTender(convertedIlsMinor, changeIlsMinor);
     }
 
     public long getRoundingMinor() {

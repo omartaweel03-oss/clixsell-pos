@@ -117,7 +117,7 @@ class _LoginPageState extends State<LoginPage> {
             textInputAction: TextInputAction.next,
             autofillHints: const [AutofillHints.username],
             decoration: InputDecoration(
-              labelText: s.usernameLabel,
+              labelText: s.loginIdLabel,
               prefixIcon: const Icon(Icons.person_outline_rounded),
             ),
             validator: (v) => (v ?? '').trim().isEmpty ? s.vRequired : null,

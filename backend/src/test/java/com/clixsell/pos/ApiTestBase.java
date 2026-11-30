@@ -31,6 +31,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "clixsell.system-admin.username=sysadmin",
         "clixsell.demo-data=false",
         "clixsell.backup.dir=test-backups",
+        "clixsell.receipt.link-key-file=test-receipt/receipt-link.key",
+        "clixsell.fx.reference-provider=TEST", // synthetic reference rates only (the official provider is unverified)
+        "clixsell.sync.scheduler=false", // the uploader is called directly by its tests
+        "clixsell.sync.private-key-file=test-sync/store.key", // created and removed by SyncUploaderTest
         "clixsell.system-admin.password=" + ApiTestBase.SYSADMIN_PASSWORD
 })
 @AutoConfigureMockMvc
@@ -91,6 +95,19 @@ public abstract class ApiTestBase {
             c.setAutoCommit(false);
             try (java.sql.Statement s = c.createStatement()) {
                 s.execute("PRAGMA defer_foreign_keys = ON");
+                // V8 sync tables first (they reference stores); the installation row and sync_state stay, reset
+                // V10 multi-currency rows (they reference sales, shifts, users and stores)
+                for (String table : List.of("sale_fx_marker", "payment_fx", "shift_currency_cash", "store_applied_rates",
+                        "fx_published_rates", "store_fx_policy", "store_fx_settings", "fx_audit")) {
+                    s.executeUpdate("DELETE FROM " + table);
+                }
+                s.executeUpdate("DELETE FROM sqlite_sequence WHERE name IN ('store_applied_rates', 'fx_published_rates', 'fx_audit')");
+                for (String table : List.of("sync_attempt_log", "sync_outbox", "sync_baseline")) {
+                    s.executeUpdate("DELETE FROM " + table);
+                }
+                s.executeUpdate("DELETE FROM sqlite_sequence WHERE name IN ('sync_outbox', 'sync_attempt_log')");
+                s.executeUpdate("UPDATE sync_state SET last_acked_outbox_id = 0, last_success_at = NULL, last_attempt_at = NULL, "
+                        + "last_error_code = NULL, last_error = NULL, consecutive_failures = 0, blocked_outbox_id = NULL");
                 for (String table : List.of("cash_movements", "cheque_refunds", "cheque_events", "cheques",
                         "purchase_order_events", "purchase_order_items", "purchase_orders", "activity_log",
                         "user_sessions", "returns", "payments", "receipts", "sale_items", "sales", "cash_shifts",

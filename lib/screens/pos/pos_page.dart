@@ -6,6 +6,7 @@ import '../../models/product_category.dart';
 import '../../models/sale.dart';
 import '../../services/api_http.dart';
 import '../../services/sales_api_client.dart';
+import '../../services/url_opener.dart' show openReceiptPage;
 import '../../services/health_api_client.dart';
 import '../../services/purchase_api_client.dart' show newClientId;
 import '../../state/connection_monitor.dart';
@@ -317,14 +318,19 @@ class _PosPageState extends State<PosPage> {
       // it against its own total and answers with the change.
       if (cart.paymentMethod == PaymentMethod.cash) {
         _askingCash = true; // a second Complete cannot open a second dialog
-        final int? received;
+        final CashPayment? received;
         try {
-          received = await CashPaymentDialog.show(context, cart.amountDueCents);
+          // V10: today's foreign rates (if any); an ILS sale never waits on them succeeding
+          final rates = await widget.api.fxRates();
+          if (!mounted) return;
+          received = await CashPaymentDialog.showWithCurrencies(context, cart.amountDueCents, rates);
         } finally {
           _askingCash = false;
         }
         if (!mounted || received == null) return;
-        draft = draft.withCashReceived(received);
+        draft = received.isForeign
+            ? draft.withForeignCash(received.currency, received.foreignAmount!, received.appliedRateId!)
+            : draft.withCashReceived(received.ilsCents!);
       } else if (cart.paymentMethod == PaymentMethod.cheque) {
         // feature 9: the cheque handed over; the backend checks it and records it RECEIVED
         _askingCash = true;
@@ -356,7 +362,12 @@ class _PosPageState extends State<PosPage> {
       if (!mounted) return;
       await showDialog<void>(
         context: context,
-        builder: (_) => ReceiptDialog(sale: sale),
+        builder: (_) => ReceiptDialog(
+          sale: sale,
+          receiptUrl: () => widget.api.receiptPageUrl(sale.saleId),
+          open: (url) =>
+              openReceiptPage(url, apiBaseUrl: widget.api.apiBaseUrl),
+        ),
       );
     } on ApiException catch (e) {
       if (e.isNetworkError) {

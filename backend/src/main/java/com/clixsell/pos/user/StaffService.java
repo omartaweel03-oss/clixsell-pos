@@ -62,8 +62,46 @@ public class StaffService {
         if (users.existsByUsernameIgnoreCase(User.normalizeUsername(username))) {
             throw new ConflictException("DUPLICATE_USERNAME", "username", "This username is already taken");
         }
+        String email = request.email();
+        User.validateEmail(email);
+        if (User.normalizeEmail(email) != null && users.existsByEmail(User.normalizeEmail(email))) {
+            throw new ConflictException("DUPLICATE_EMAIL", "email", "This e-mail address is already used by another account");
+        }
         User user = User.create(role, store, username, fullName, passwordEncoder.encode(password));
-        return UserResponse.from(users.save(user));
+        user.setEmail(email);
+        return UserResponse.from(saveUnique(user));
+    }
+
+    /** V9: sets or clears a staff account's e-mail (same store and role rules as the other staff changes). */
+    public UserResponse setEmail(long storeId, Role role, long userId, String email) {
+        User.validateEmail(email);
+        User user = find(storeId, role, userId); // another store's account stays "not found" (404)
+        return UserResponse.from(setEmail(user, email));
+    }
+
+    /** Shared by staff management and an administrator's own account. */
+    public User setEmail(User user, String email) {
+        String e = User.normalizeEmail(email);
+        User.validateEmail(e);
+        if (e != null && users.existsByEmailAndUserIdNot(e, user.getUserId())) {
+            throw new ConflictException("DUPLICATE_EMAIL", "email", "This e-mail address is already used by another account");
+        }
+        user.setEmail(e);
+        return saveUnique(user);
+    }
+
+    /** The unique index decides a race between two requests: the loser gets the same 409, never a 500. */
+    private User saveUnique(User user) {
+        try {
+            return users.saveAndFlush(user);
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            String m = String.valueOf(ex.getMostSpecificCause().getMessage());
+            if (m.contains("users.email")) {
+                throw new ConflictException("DUPLICATE_EMAIL", "email", "This e-mail address is already used by another account");
+            }
+            if (m.contains("users.username")) throw new ConflictException("DUPLICATE_USERNAME", "username", "This username is already taken");
+            throw ex;
+        }
     }
 
     /** Deactivating also logs the user out at once. */

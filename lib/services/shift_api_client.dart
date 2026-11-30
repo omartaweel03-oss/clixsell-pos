@@ -37,15 +37,30 @@ class ShiftApiClient {
         as Map<String, dynamic>,
   );
 
+  /// V10: [foreign] is currency → (counted exact text, note) for every foreign currency of the shift.
+  static Map<String, dynamic>? foreignCounts(Map<String, (String, String?)>? foreign) => foreign == null || foreign.isEmpty
+      ? null
+      : {
+          for (final e in foreign.entries) e.key: {'counted': num.parse(e.value.$1), 'note': ?e.value.$2},
+        };
+
+  /// V10: adds a foreign currency to the open shift with the amount counted in the drawer now (exact text).
+  Future<CashShift> addCurrency(int shiftId, String currency, String openingAmount) async => CashShift.fromJson(
+    await _http.post('/shifts/$shiftId/currencies', {'currency': currency, 'openingAmount': num.parse(openingAmount)})
+        as Map<String, dynamic>,
+  );
+
   Future<CashShift> close(
     CashShift shift, {
     required int countedCents,
     String? note,
+    Map<String, (String, String?)>? foreign,
   }) async => CashShift.fromJson(
     await _http.post('/shifts/${shift.shiftId}/close', {
           'countedCash': num.parse(amount(countedCents)),
           'note': ?note,
           'version': shift.version,
+          'foreignCounts': ?foreignCounts(foreign),
         })
         as Map<String, dynamic>,
   );
@@ -55,8 +70,10 @@ class ShiftApiClient {
     required int countedCents,
     required String reason,
     String? note,
+    Map<String, (String, String?)>? foreign,
   }) async => CashShift.fromJson(
     await _http.post('/shifts/${shift.shiftId}/admin-close', {
+          'foreignCounts': ?foreignCounts(foreign),
           'countedCash': num.parse(amount(countedCents)),
           'reason': reason,
           'note': ?note,

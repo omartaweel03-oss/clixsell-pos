@@ -50,6 +50,9 @@ class ProductFormPageState extends State<ProductFormPage> {
   late final TextEditingController _price;
   late final TextEditingController _cost;
   late final TextEditingController _quantity;
+
+  /// M5.1: optional reason for a manual stock change (only when editing and the quantity changed).
+  final TextEditingController _stockReason = TextEditingController();
   late final TextEditingController _minStock;
   late final TextEditingController _supplier;
 
@@ -115,6 +118,7 @@ class ProductFormPageState extends State<ProductFormPage> {
     _price.dispose();
     _cost.dispose();
     _quantity.dispose();
+    _stockReason.dispose();
     _minStock.dispose();
     _supplier.dispose();
     super.dispose();
@@ -233,6 +237,12 @@ class ProductFormPageState extends State<ProductFormPage> {
     return code;
   }
 
+  /// Editing an existing product whose stock quantity was changed in the form.
+  bool get _quantityChanged {
+    final p = widget.initialProduct;
+    return p != null && _quantity.text.trim().isNotEmpty && _quantity.text.trim() != p.quantity.toString();
+  }
+
   Future<void> _save() async {
     final s = AppStrings.of(context);
     final store = ProductStoreScope.read(context);
@@ -295,6 +305,7 @@ class ProductFormPageState extends State<ProductFormPage> {
         );
         saved = await store.updateProduct(
           updated,
+          stockReason: _quantityChanged ? _stockReason.text : null,
         ); // PUT /api/products/{id} → UPDATE
       }
       widget.onSaved(saved);
@@ -494,6 +505,21 @@ class ProductFormPageState extends State<ProductFormPage> {
       validator: (value) => _serverErrors['quantity'] ?? v.wholeNumber(value),
     );
 
+    final reasonField = TextFormField(
+      key: const Key('stockReasonField'),
+      controller: _stockReason,
+      maxLength: 200,
+      decoration: InputDecoration(
+        labelText: s.stockReasonLabel,
+        helperText: s.stockReasonHelper,
+        prefixIcon: const Icon(Icons.edit_note_rounded),
+      ),
+      validator: (value) {
+        final t = (value ?? '').trim();
+        return t.isEmpty || (t.length >= 3 && t.length <= 200) ? null : s.stockReasonInvalid;
+      },
+    );
+
     final minStockField = TextFormField(
       key: const Key('minStockField'),
       controller: _minStock,
@@ -555,6 +581,7 @@ class ProductFormPageState extends State<ProductFormPage> {
       children: [
         _ResponsivePair(first: priceField, second: costField),
         _ResponsivePair(first: quantityField, second: minStockField),
+        if (_quantityChanged) reasonField,
       ],
     );
 

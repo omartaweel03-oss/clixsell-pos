@@ -51,6 +51,13 @@ public class Payment {
     @Convert(converter = LocalDateTimeTextConverter.class)
     private LocalDateTime paidAt;
 
+    /** V7 / V10: what was handed over in ILS value and the ILS change (foreign-cash sales). */
+    @Column(name = "tendered_minor")
+    private Long tenderedMinor;
+
+    @Column(name = "change_minor")
+    private Long changeMinor;
+
     protected Payment() {
     }
 
@@ -62,6 +69,13 @@ public class Payment {
         this.paidAt = paidAt;
     }
 
+    void recordTender(long tendered, long change) {
+        this.tenderedMinor = tendered;
+        this.changeMinor = change;
+    }
+
+    public Long getTenderedMinor() { return tenderedMinor; }
+    public Long getChangeMinor() { return changeMinor; }
     public Long getPaymentId() { return paymentId; }
     public PaymentMethod getMethod() { return method; }
     public double getAmount() { return amount; }

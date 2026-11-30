@@ -1,6 +1,10 @@
+import 'dart:typed_data';
+
 import '../models/backup_info.dart';
 import '../models/store_info.dart';
+import '../models/sync_status.dart';
 import 'api_http.dart';
+import 'fx_api_client.dart';
 
 /// Settings screen (report Figure 3.9) → backend. The backend decides who may
 /// do what; the app only shows the cards a role can use.
@@ -13,10 +17,14 @@ import 'api_http.dart';
 /// | demoPasswordInUse   | GET  /api/auth/me/security-status | System Admin, Store Admin |
 /// | listBackups         | GET  /api/admin/backups    | System Admin             |
 /// | createBackup        | POST /api/admin/backups    | System Admin             |
+/// | syncStatus          | GET  /api/sync/status      | System Admin, Store Admin|
 class SettingsApiClient {
   SettingsApiClient(this._http);
 
   final ApiHttp _http;
+
+  /// V10: foreign cash rates and policies (Store Admin).
+  FxApiClient get fx => FxApiClient(_http);
 
   Future<StoreInfo> myStore() async =>
       StoreInfo.fromJson(await _http.get('/store') as Map<String, dynamic>);
@@ -66,4 +74,15 @@ class SettingsApiClient {
   Future<BackupInfo> createBackup() async => BackupInfo.fromJson(
     await _http.post('/admin/backups') as Map<String, dynamic>,
   );
+
+  /// Central synchronization status (Store Admin: own store; System Admin: all).
+  Future<SyncStatus> syncStatus() async => SyncStatus.fromJson(
+    await _http.get('/sync/status') as Map<String, dynamic>,
+  );
+
+  /// M5.3: one listed backup file (System Admin).
+  Future<Uint8List> downloadBackup(String fileName) async =>
+      (await _http.getBytes(
+        '/admin/backups/${Uri.encodeComponent(fileName)}/download',
+      )).bytes;
 }

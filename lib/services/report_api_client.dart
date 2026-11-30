@@ -16,6 +16,10 @@ class ReportApiClient {
 
   final ApiHttp _http;
 
+  /// V10: foreign cash per currency (GET /api/reports/fx?from=&to=).
+  Future<Map<String, dynamic>> fxReport(ReportPeriod p) async =>
+      await _http.get('/reports/fx?${p.query}') as Map<String, dynamic>;
+
   Future<SalesSummary> summary(ReportPeriod p) async => SalesSummary.fromJson(
     await _http.get('/reports/summary?${p.query}') as Map<String, dynamic>,
   );

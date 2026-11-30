@@ -49,6 +49,11 @@ public class StoreAdminController {
         return staff.setStatus(storeId, Role.STORE_ADMIN, userId, request.status());
     }
 
+    @PutMapping("/{userId}/email")
+    public UserResponse setEmail(@PathVariable long storeId, @PathVariable long userId, @RequestBody EmailRequest request) {
+        return staff.setEmail(storeId, Role.STORE_ADMIN, userId, request.email());
+    }
+
     @PutMapping("/{userId}/password")
     public UserResponse resetPassword(@PathVariable long storeId, @PathVariable long userId,
                                       @RequestBody PasswordResetRequest request) {

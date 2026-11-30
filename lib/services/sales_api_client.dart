@@ -1,3 +1,4 @@
+import '../models/fx.dart';
 import '../models/sale.dart';
 import '../models/store_info.dart';
 import 'api_http.dart';
@@ -14,6 +15,9 @@ class SaleDraft {
     this.cashReceivedCents,
     this.cheque,
     this.clientRequestId,
+    this.cashCurrency,
+    this.cashReceivedForeign,
+    this.appliedRateId,
   });
 
   /// line key → quantity. The key is the product id (pieces), or "productId@packageId" for
@@ -35,41 +39,38 @@ class SaleDraft {
   /// so the backend completes it at most once.
   final String? clientRequestId;
 
-  /// The same draft with the checkout's request id.
-  SaleDraft withClientRequestId(String id) => SaleDraft(
+  /// V10, cash only: the foreign currency handed over (null = ILS), its exact amount text and the rate shown.
+  final String? cashCurrency;
+  final String? cashReceivedForeign;
+  final int? appliedRateId;
+
+  SaleDraft _copy({int? cashReceivedCents, Map<String, dynamic>? cheque, String? clientRequestId,
+      String? cashCurrency, String? cashReceivedForeign, int? appliedRateId}) => SaleDraft(
     lines: lines,
     saleId: saleId,
     discountType: discountType,
     discountValue: discountValue,
     paymentMethod: paymentMethod,
-    cashReceivedCents: cashReceivedCents,
-    cheque: cheque,
-    clientRequestId: id,
+    cashReceivedCents: cashReceivedCents ?? this.cashReceivedCents,
+    cheque: cheque ?? this.cheque,
+    clientRequestId: clientRequestId ?? this.clientRequestId,
+    cashCurrency: cashCurrency ?? this.cashCurrency,
+    cashReceivedForeign: cashReceivedForeign ?? this.cashReceivedForeign,
+    appliedRateId: appliedRateId ?? this.appliedRateId,
   );
+
+  /// The same draft paid with foreign cash (the whole invoice; change in ILS).
+  SaleDraft withForeignCash(String currency, String amount, int appliedRateId) =>
+      _copy(cashCurrency: currency, cashReceivedForeign: amount, appliedRateId: appliedRateId);
+
+  /// The same draft with the checkout's request id.
+  SaleDraft withClientRequestId(String id) => _copy(clientRequestId: id);
 
   /// The same draft with the cheque handed over.
-  SaleDraft withCheque(Map<String, dynamic> details) => SaleDraft(
-    lines: lines,
-    saleId: saleId,
-    discountType: discountType,
-    discountValue: discountValue,
-    paymentMethod: paymentMethod,
-    cashReceivedCents: cashReceivedCents,
-    cheque: details,
-    clientRequestId: clientRequestId,
-  );
+  SaleDraft withCheque(Map<String, dynamic> details) => _copy(cheque: details);
 
   /// The same draft with the cash amount received.
-  SaleDraft withCashReceived(int cents) => SaleDraft(
-    lines: lines,
-    saleId: saleId,
-    discountType: discountType,
-    discountValue: discountValue,
-    paymentMethod: paymentMethod,
-    cashReceivedCents: cents,
-    cheque: cheque,
-    clientRequestId: clientRequestId,
-  );
+  SaleDraft withCashReceived(int cents) => _copy(cashReceivedCents: cents);
 
   Map<String, dynamic> toJson() => {
     'saleId': saleId,
@@ -88,6 +89,9 @@ class SaleDraft {
     if (cashReceivedCents != null) 'cashReceived': cashReceivedCents! / 100,
     if (cheque != null) 'cheque': cheque,
     if (clientRequestId != null) 'clientRequestId': clientRequestId,
+    if (cashCurrency != null) 'cashCurrency': cashCurrency,
+    if (cashReceivedForeign != null) 'cashReceivedForeign': cashReceivedForeign,
+    if (appliedRateId != null) 'appliedRateId': appliedRateId,
   };
 }
 
@@ -108,11 +112,22 @@ class SalesApiClient {
 
   final ApiHttp _http;
 
+  String get apiBaseUrl => _http.baseUrl;
+
   /// Sends EXACTLY this checkout body (Offline & Sync M1): a retry repeats the first attempt
   /// byte for byte, request id included, so the backend returns the sale it already completed.
   Future<Sale> completeSaleBody(Map<String, dynamic> body) async => Sale.fromJson(
     await _http.post('/sales', body) as Map<String, dynamic>,
   );
+
+  /// V10: today's foreign cash rates of the store. Never needed for an ILS sale: any failure means "ILS only".
+  Future<FxRates> fxRates() async {
+    try {
+      return FxRates.fromJson(await _http.get('/fx/rates') as Map<String, dynamic>);
+    } catch (_) {
+      return FxRates.none;
+    }
+  }
 
   Future<Sale> completeSale(SaleDraft draft) async => Sale.fromJson(
     await _http.post('/sales', draft.toJson()) as Map<String, dynamic>,
@@ -131,6 +146,15 @@ class SalesApiClient {
       (await _http.get('/sales/suspended') as List<dynamic>)
           .map((e) => Sale.fromJson(e as Map<String, dynamic>))
           .toList();
+
+  /// A6: the full address of the customer's read-only receipt page for this completed sale
+  /// (GET /api/sales/{id}/receipt-link answers only its path; the page is served by the same server).
+  Future<String> receiptPageUrl(int saleId) async {
+    final body =
+        await _http.get('/sales/$saleId/receipt-link') as Map<String, dynamic>;
+    final base = _http.baseUrl.replaceFirst(RegExp(r'/api/?$'), '');
+    return '$base${body['path']}';
+  }
 
   Future<Sale> getSale(int saleId) async =>
       Sale.fromJson(await _http.get('/sales/$saleId') as Map<String, dynamic>);

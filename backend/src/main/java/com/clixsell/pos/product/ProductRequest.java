@@ -18,8 +18,15 @@ public record ProductRequest(
         String supplierName,
         byte[] image,
         String imageName,
-        Double costPrice
+        Double costPrice,
+        // M5.1, optional: why the stock quantity is changed by hand (3–200 characters; kept in the activity log)
+        String stockReason
 ) {
+    public ProductRequest(String name, String barcode, String category, Double sellingPrice, Integer quantity,
+                          Integer minStock, String supplierName, byte[] image, String imageName, Double costPrice) {
+        this(name, barcode, category, sellingPrice, quantity, minStock, supplierName, image, imageName, costPrice, null);
+    }
+
     /** A request without a purchase cost (cost unknown). */
     public ProductRequest(String name, String barcode, String category, Double sellingPrice, Integer quantity,
                           Integer minStock, String supplierName, byte[] image, String imageName) {

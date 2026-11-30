@@ -417,6 +417,16 @@ class _AccountsList extends StatelessWidget {
                           ),
                           overflow: TextOverflow.ellipsis,
                         ),
+                        if (u.email != null)
+                          Text(
+                            u.email!,
+                            key: Key('userEmail-${u.userId}'),
+                            style: const TextStyle(
+                              color: AppColors.textMuted,
+                              fontSize: 12,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         if (demoIds.contains(u.userId))
                           Container(
                             key: Key('demoPassword-${u.userId}'),
@@ -511,6 +521,7 @@ class _NewAccountDialogState extends State<_NewAccountDialog> {
   final _fullName = TextEditingController();
   final _username = TextEditingController();
   final _password = TextEditingController();
+  final _email = TextEditingController();
   final Map<String, String> _serverErrors = {};
   bool _obscure = true;
   bool _saving = false;
@@ -521,6 +532,7 @@ class _NewAccountDialogState extends State<_NewAccountDialog> {
     _fullName.dispose();
     _username.dispose();
     _password.dispose();
+    _email.dispose();
     super.dispose();
   }
 
@@ -537,6 +549,7 @@ class _NewAccountDialogState extends State<_NewAccountDialog> {
         username: _username.text,
         fullName: _fullName.text,
         password: _password.text,
+        email: _email.text,
       );
       if (mounted) Navigator.of(context).pop(user);
     } on ApiException catch (e) {
@@ -545,6 +558,8 @@ class _NewAccountDialogState extends State<_NewAccountDialog> {
         _saving = false;
         if (e.code == 'DUPLICATE_USERNAME') {
           _serverErrors['username'] = s.usernameTaken;
+        } else if (e.code == 'DUPLICATE_EMAIL') {
+          _serverErrors['email'] = s.emailTaken;
         } else {
           _serverErrors.addAll(e.fieldErrors);
         }
@@ -603,6 +618,27 @@ class _NewAccountDialogState extends State<_NewAccountDialog> {
                 ),
                 validator: (v) =>
                     _serverErrors['username'] ?? _usernameProblem(v, s),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              TextFormField(
+                key: const Key('accountEmail'),
+                controller: _email,
+                keyboardType: TextInputType.emailAddress,
+                decoration: InputDecoration(
+                  labelText: s.emailOptionalLabel,
+                  helperText: s.emailHelper,
+                  helperMaxLines: 2,
+                  prefixIcon: const Icon(Icons.mail_outline_rounded),
+                ),
+                validator: (v) {
+                  final server = _serverErrors['email'];
+                  if (server != null) return server;
+                  final e = (v ?? '').trim();
+                  if (e.isEmpty) return null;
+                  return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(e)
+                      ? null
+                      : s.vEmailInvalid;
+                },
               ),
               const SizedBox(height: AppSpacing.lg),
               TextFormField(

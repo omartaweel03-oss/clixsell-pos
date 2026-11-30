@@ -1,0 +1,17 @@
+products: 5000 created in 21 s
+invoices: 20000 completed in 112 s (178/s)
+
+request                        P50 ms   P95 ms   max ms  (30 runs each; limit 3000 ms)
+PASS login                         71       82       87  [200]
+PASS products list (5,000)         63       69       72  [200]
+PASS checkout (1-4 lines)           6        7       13  [201]
+PASS invoice lookup                13       20       32  [200]
+PASS report summary (today)        56       57       62  [200]
+PASS daily sales (today)            9       10       18  [200]
+PASS top products (today)          58       68       75  [200]
+PASS inventory report              39       56       71  [200]
+PASS stock alerts / guardian        2        2        9  [200]
+PASS sync status                    4        6        6  [200]
+
+database size: 45.2 MB; outbox events: see sync status
+PERF CHECK: PASS (0 failing)

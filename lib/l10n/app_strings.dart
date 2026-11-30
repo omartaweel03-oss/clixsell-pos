@@ -232,6 +232,22 @@ class AppStrings {
     'نظام نقاط بيع ذكي للمشاريع الصغيرة والمتوسطة',
   );
   String get usernameLabel => _t('Username', 'اسم المستخدم');
+  String get loginIdLabel =>
+      _t('Username or email', 'اسم المستخدم أو البريد الإلكتروني');
+  String get emailOptionalLabel =>
+      _t('Email (optional)', 'البريد الإلكتروني (اختياري)');
+  String get emailHelper => _t(
+    'Optional. Can be used instead of the username to sign in.',
+    'اختياري. يمكن استخدامه بدل اسم المستخدم لتسجيل الدخول.',
+  );
+  String get vEmailInvalid => _t(
+    'Enter a valid email address, or leave it empty',
+    'أدخل بريداً إلكترونياً صحيحاً، أو اتركه فارغاً',
+  );
+  String get emailTaken => _t(
+    'This email address is already used by another account',
+    'هذا البريد الإلكتروني مستخدم لحساب آخر',
+  );
   String get passwordLabel => _t('Password', 'كلمة المرور');
   String get loginButton => _t('Log in', 'دخول');
   String get showPassword => _t('Show password', 'إظهار كلمة المرور');
@@ -441,6 +457,15 @@ class AppStrings {
   String get payBank => _t('Bank transfer', 'تحويل بنكي');
   String get completeSale => _t('Complete Sale', 'إتمام البيع');
   String get newInvoice => _t('New Invoice', 'فاتورة جديدة');
+  String get printReceipt => _t('Print receipt', 'طباعة الإيصال');
+  String get receiptOpenManually => _t(
+    'The receipt page could not be opened here. Open this link in a browser to print it:',
+    'تعذّر فتح صفحة الإيصال هنا. افتح هذا الرابط في المتصفح لطباعته:',
+  );
+  String get receiptLinkFailed => _t(
+    'The receipt page is not available right now. Try again.',
+    'صفحة الإيصال غير متاحة الآن. حاول مرة أخرى.',
+  );
   String get suspendInvoice => _t('Suspend Invoice', 'تعليق الفاتورة');
   String get suspendedInvoices => _t('Suspended', 'المعلقة');
   String get returnLabel => _t('Return', 'مرتجع');
@@ -459,10 +484,14 @@ class AppStrings {
       _t('Sale $inv completed', 'تم إتمام البيع $inv');
 
   // ── Offline & Sync M1: connection to the LOCAL store backend, uncertain checkouts ──
-  String get backendConnected => _t('Store server connected', 'متصل بخادم المتجر');
-  String get backendDisconnected => _t('Store server unreachable', 'خادم المتجر غير متاح');
-  String get backendChecking => _t('Checking the store server…', 'جارٍ فحص خادم المتجر…');
-  String get checkoutUncertainShort => _t('Checkout not confirmed', 'الدفع غير مؤكَّد');
+  String get backendConnected =>
+      _t('Store server connected', 'متصل بخادم المتجر');
+  String get backendDisconnected =>
+      _t('Store server unreachable', 'خادم المتجر غير متاح');
+  String get backendChecking =>
+      _t('Checking the store server…', 'جارٍ فحص خادم المتجر…');
+  String get checkoutUncertainShort =>
+      _t('Checkout not confirmed', 'الدفع غير مؤكَّد');
   String get checkoutUncertainTitle =>
       _t('The sale was not confirmed', 'لم يتم تأكيد عملية البيع');
   String get checkoutUncertainBody => _t(
@@ -472,8 +501,10 @@ class AppStrings {
         'اضغط "إعادة محاولة الدفع": تُرسَل عملية البيع نفسها مرة أخرى ولا تُسجَّل مرتين أبداً.',
   );
   String get retryCheckout => _t('Retry checkout', 'إعادة محاولة الدفع');
-  String get discardUncertain => _t('Discard this invoice', 'تجاهل هذه الفاتورة');
-  String get discardUncertainTitle => _t('Discard this invoice?', 'تجاهل هذه الفاتورة؟');
+  String get discardUncertain =>
+      _t('Discard this invoice', 'تجاهل هذه الفاتورة');
+  String get discardUncertainTitle =>
+      _t('Discard this invoice?', 'تجاهل هذه الفاتورة؟');
   String get discardUncertainBody => _t(
     'This sale may already be recorded on the store server. Discard it only after checking the '
         'invoice list (or the receipt). Nothing is cancelled on the server.',
@@ -934,9 +965,27 @@ class AppStrings {
     'طباعة الإيصال غير موجودة في النظام بعد، لذلك لا توجد إعدادات لها.',
   );
   String get aiMobileNotAvailable => _t(
-    'Available after AI Product Identification (Figure 3.10) is built.',
-    'متوفر بعد تنفيذ التعرّف على المنتج بالذكاء الاصطناعي (الشكل 3.10).',
+    'Planned for the Android app: AI Product Identification (Figure 3.10) is built there later.',
+    'مخطط لتطبيق Android: يُبنى التعرّف على المنتج بالذكاء الاصطناعي (الشكل 3.10) هناك لاحقاً.',
   );
+
+  // ── M5.1: stock history ──
+  String get stockHistoryTitle => _t('Stock history', 'سجل حركة المخزون');
+  String get stockHistoryHint => _t(
+    'Manual changes (with their reason), sales and returns, newest first, in pieces.',
+    'التعديلات اليدوية (مع السبب) والمبيعات والمرتجعات، الأحدث أولاً، بالقطعة.',
+  );
+  String get stockHistoryEmpty => _t('No stock movements yet.', 'لا توجد حركات مخزون بعد.');
+  String get stockKindSold => _t('Sold', 'مبيع');
+  String get stockKindReturned => _t('Returned', 'مرتجع');
+  String get stockKindAdjusted => _t('Changed by hand', 'تعديل يدوي');
+  String get stockReasonShort => _t('Reason', 'السبب');
+  String get stockReasonLabel => _t('Reason for the stock change (optional)', 'سبب تعديل المخزون (اختياري)');
+  String get stockReasonHelper => _t(
+    'For example: counted, damaged, expired. Kept in the stock history.',
+    'مثلاً: جرد، تالف، منتهي الصلاحية. يُحفظ في سجل حركة المخزون.',
+  );
+  String get stockReasonInvalid => _t('Enter 3–200 characters, or leave it empty.', 'أدخل 3–200 حرف، أو اتركه فارغاً.');
   String get systemAdminOnly => _t('System Admin only', 'لمدير النظام فقط');
   String get backupSystemAdminOnly => _t(
     'The database holds every store, so only the System Admin makes backups.',
@@ -1077,11 +1126,20 @@ class AppStrings {
   String get restoreTitle =>
       _t('How to restore (manual)', 'طريقة الاستعادة (يدوية)');
   String get restoreSteps => _t(
-    '\n1. Stop the backend.\n2. Keep a copy of the current clixsell.db.\n'
-        '3. Copy the backup file over clixsell.db.\n4. Start the backend.',
-    '\n1. أوقف السيرفر.\n2. احتفظ بنسخة من ملف clixsell.db الحالي.\n'
-        '3. انسخ ملف النسخة الاحتياطية مكان clixsell.db.\n4. شغّل السيرفر.',
+    '\n1. Stop the backend.\n2. Run: java -jar clixsell-backend.jar restore '
+        '--database clixsell.db --backup <backup file> (it shows what it will do), '
+        'then the same with --yes.\n3. The current database is kept as '
+        'clixsell-before-restore-<time>.db.\n4. Start the backend. Central '
+        'synchronization stays off (new epoch) until it is enabled again.',
+    '\n1. أوقف السيرفر.\n2. شغّل: java -jar clixsell-backend.jar restore '
+        '--database clixsell.db --backup <ملف النسخة> (يعرض ما سيفعله)، ثم '
+        'الأمر نفسه مع --yes.\n3. تُحفظ القاعدة الحالية باسم '
+        'clixsell-before-restore-<الوقت>.db.\n4. شغّل السيرفر. تبقى المزامنة '
+        'المركزية متوقفة (حقبة جديدة) حتى يعاد تفعيلها.',
   );
+  String get downloadBackup => _t('Download', 'تنزيل');
+  String backupDownloaded(String name) =>
+      _t('Backup $name downloaded', 'نُزّلت النسخة $name');
 
   // ── Product Details (report Figure 3.4) ──────────────────────────────────
   String get navProductDetails => _t('Product Details', 'تفاصيل المنتج');

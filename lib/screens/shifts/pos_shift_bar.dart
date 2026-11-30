@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../l10n/fx_strings.dart';
 import '../../l10n/shift_strings.dart';
 import '../../models/cash_shift.dart';
 import '../../services/shift_api_client.dart';
@@ -74,6 +75,12 @@ class PosShiftBarState extends State<PosShiftBar> {
     }
   }
 
+  /// V10: adds USD / EUR / JOD to the open shift with the amount in the drawer now.
+  Future<void> _addCurrency(CashShift shift) async {
+    final updated = await AddCurrencyDialog.show(context, widget.api, shift);
+    if (updated != null) await reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = ShiftStrings.of(context);
@@ -113,13 +120,21 @@ class PosShiftBarState extends State<PosShiftBar> {
               icon: const Icon(Icons.play_arrow_rounded, size: 18),
               label: Text(t.openShift),
             )
-          else
+          else ...[
+            if (shift.currencies.length < 3)
+              IconButton(
+                key: const Key('posAddCurrency'),
+                tooltip: FxStrings.of(context).addCurrency,
+                onPressed: _busy ? null : () => _addCurrency(shift),
+                icon: const Icon(Icons.currency_exchange_rounded, size: 20),
+              ),
             OutlinedButton.icon(
               key: const Key('posCloseShift'),
               onPressed: _busy ? null : _close,
               icon: const Icon(Icons.lock_outline_rounded, size: 18),
               label: Text(t.closeShift),
             ),
+          ],
         ],
       ),
     );

@@ -12,6 +12,7 @@ import '../../services/sales_api_client.dart';
 import '../../services/shift_api_client.dart';
 import '../../state/pos_cart.dart';
 import '../../theme/app_theme.dart';
+import '../../l10n/fx_strings.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/page_header.dart';
 import 'pos_widgets.dart';
@@ -20,7 +21,8 @@ String describeApiError(ApiException e, AppStrings s) => e.isNetworkError
     ? s.networkError
     : e.isForbidden
     ? s.notAllowed
-    : ShiftStrings.forLanguage(arabic: s.isArabic).forCode(e.code) ??
+    : FxStrings.forLanguage(arabic: s.isArabic).forCode(e.code) ??
+          ShiftStrings.forLanguage(arabic: s.isArabic).forCode(e.code) ??
           ChequeStrings.forLanguage(arabic: s.isArabic).forCode(e.code) ??
           e.message;
 
@@ -641,10 +643,48 @@ class _ReturnDialogState extends State<ReturnDialog> {
 // ── Receipt ──────────────────────────────────────────────────────────────────
 
 /// Digital receipt with a QR code after a completed sale (report SR12).
-class ReceiptDialog extends StatelessWidget {
-  const ReceiptDialog({super.key, required this.sale});
+class ReceiptDialog extends StatefulWidget {
+  const ReceiptDialog({
+    super.key,
+    required this.sale,
+    this.receiptUrl,
+    this.open,
+  });
 
   final Sale sale;
+
+  /// A6: the address of the customer's receipt page (null: no print button).
+  final Future<String> Function()? receiptUrl;
+
+  /// Opens that page in the browser; false when it could not (the link is then shown).
+  final Future<bool> Function(String url)? open;
+
+  @override
+  State<ReceiptDialog> createState() => _ReceiptDialogState();
+}
+
+class _ReceiptDialogState extends State<ReceiptDialog> {
+  String? _shownLink;
+  bool _printing = false;
+
+  Sale get sale => widget.sale;
+
+  Future<void> _print() async {
+    setState(() => _printing = true);
+    String? url;
+    var opened = false;
+    try {
+      url = await widget.receiptUrl!();
+      opened = widget.open != null && await widget.open!('$url?print=1');
+    } catch (_) {
+      opened = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _printing = false;
+      _shownLink = opened ? null : (url ?? '');
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -733,6 +773,12 @@ class ReceiptDialog extends StatelessWidget {
                   bold: true,
                 ),
               ],
+              if (sale.fx != null) ...[
+                row(FxStrings.of(context).paidIn(sale.fx!.currency), '${sale.fx!.tendered} ${sale.fx!.currency}'),
+                row(FxStrings.of(context).rate, FxStrings.of(context).rateLine(sale.fx!.currency, sale.fx!.rate)),
+                row(FxStrings.of(context).convertedIls, Formatters.currency(double.parse(sale.fx!.converted))),
+                row(FxStrings.of(context).changeIls, Formatters.currency(double.parse(sale.fx!.change)), bold: true),
+              ],
               const SizedBox(height: AppSpacing.lg),
               Center(
                 child: Container(
@@ -772,11 +818,35 @@ class ReceiptDialog extends StatelessWidget {
                   fontSize: 12.5,
                 ),
               ),
+              if (_shownLink != null) ...[
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  _shownLink!.isEmpty
+                      ? s.receiptLinkFailed
+                      : s.receiptOpenManually,
+                  key: const Key('receiptLinkNote'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: AppColors.warning),
+                ),
+                if (_shownLink!.isNotEmpty)
+                  SelectableText(
+                    _shownLink!,
+                    key: const Key('receiptLink'),
+                    textAlign: TextAlign.center,
+                  ),
+              ],
             ],
           ),
         ),
       ),
       actions: [
+        if (widget.receiptUrl != null)
+          OutlinedButton.icon(
+            key: const Key('receiptPrintButton'),
+            onPressed: _printing ? null : _print,
+            icon: const Icon(Icons.print_outlined),
+            label: Text(s.printReceipt),
+          ),
         FilledButton(
           key: const Key('receiptCloseButton'),
           onPressed: () => Navigator.of(context).pop(),

@@ -69,6 +69,7 @@ abstract class StaffAccountsApi {
     required String username,
     required String fullName,
     required String password,
+    String? email,
   });
 
   Future<AppUser> setActive(int userId, bool active);
@@ -111,11 +112,13 @@ class _StaffApi extends StaffAccountsApi {
     required String username,
     required String fullName,
     required String password,
+    String? email,
   }) async => AppUser.fromJson(
     await _http.post(_basePath, {
           'username': username.trim(),
           'fullName': fullName.trim(),
           'password': password,
+          if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
         })
         as Map<String, dynamic>,
   );

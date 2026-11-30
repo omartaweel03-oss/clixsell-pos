@@ -12,6 +12,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     boolean existsByUsernameIgnoreCase(String username);
 
+    /** V9: e-mails are stored in lower case; pass a normalized one. */
+    Optional<User> findByEmail(String email);
+
+    boolean existsByEmailAndUserIdNot(String email, Long userId);
+
+    boolean existsByEmail(String email);
+
     boolean existsByRole(Role role);
 
     /** Every account of one role (used to check the System Admins at start; read only). */

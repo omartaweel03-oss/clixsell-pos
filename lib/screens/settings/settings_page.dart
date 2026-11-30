@@ -6,6 +6,8 @@ import '../../models/store_info.dart';
 import '../../services/settings_api_client.dart';
 import '../../theme/app_theme.dart';
 import 'settings_dialogs.dart';
+import 'fx_settings_panel.dart';
+import 'sync_status_panel.dart';
 
 /// Settings screen – report Figure 3.9 (page 38), UR-M12 / SR25.
 ///
@@ -187,6 +189,16 @@ class SettingsPage extends StatelessWidget {
                 ),
               const SizedBox(height: AppSpacing.xxl),
               _CardGrid(cards: cards),
+              // Below the eight cards of Figure 3.9: central synchronization status (administrators only).
+              if (user.role != UserRole.cashier) ...[
+                const SizedBox(height: AppSpacing.xl),
+                SyncStatusPanel(api: api),
+              ],
+              // V10: foreign cash (Store Admin of the store only)
+              if (user.role == UserRole.storeAdmin) ...[
+                const SizedBox(height: AppSpacing.xl),
+                FxSettingsPanel(api: api.fx),
+              ],
             ],
           ),
         );

@@ -31,7 +31,8 @@ import java.util.List;
  * POST  /api/shifts/{id}/admin-close       Store Admin      exceptional close {countedCash, note?, reason, version?}
  * GET   /api/shifts?status=&from=&to=      Store Admin      shifts of the store
  * GET   /api/shifts/{id}                   Admin / cashier  one shift with sales and cash movements
- * POST  /api/shifts/{id}/movements         Store Admin      cash in / out {type, amount, reason, requestKey}
+ * POST  /api/shifts/{id}/movements         Store Admin      cash in / out {type, amount, reason, requestKey, currency?}
+ * POST  /api/shifts/{id}/currencies        its cashier/Admin V10: add a foreign currency to the open shift {currency, openingAmount}
  * </pre>
  */
 @RestController
@@ -48,13 +49,17 @@ public class ShiftController {
     public record DrawerRequest(String name, Boolean active) {
     }
 
-    public record OpenRequest(Long drawerId, BigDecimal openingCash) {
+    public record OpenRequest(Long drawerId, BigDecimal openingCash, java.util.Map<String, BigDecimal> foreignOpening) {
     }
 
-    public record CloseRequest(BigDecimal countedCash, String note, String reason, Long version) {
+    public record CloseRequest(BigDecimal countedCash, String note, String reason, Long version,
+                               java.util.Map<String, ShiftService.CurrencyCount> foreignCounts) {
     }
 
-    public record MovementRequest(String type, BigDecimal amount, String reason, String requestKey) {
+    public record MovementRequest(String type, BigDecimal amount, String reason, String requestKey, String currency) {
+    }
+
+    public record CurrencyRequest(String currency, BigDecimal openingAmount) {
     }
 
     public record Current(ShiftService.ShiftView shift, boolean requireCashShift, List<ShiftQueries.Drawer> drawers) {
@@ -86,21 +91,29 @@ public class ShiftController {
     @PostMapping("/api/shifts")
     @ResponseStatus(HttpStatus.CREATED)
     public ShiftService.ShiftView open(@AuthenticationPrincipal CurrentUser user, @RequestBody OpenRequest r) {
-        return service.open(user, r == null ? null : r.drawerId(), r == null ? null : r.openingCash());
+        return service.open(user, r == null ? null : r.drawerId(), r == null ? null : r.openingCash(),
+                r == null ? null : r.foreignOpening());
+    }
+
+    @PostMapping("/api/shifts/{id}/currencies")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ShiftService.ShiftView addCurrency(@AuthenticationPrincipal CurrentUser user, @PathVariable long id,
+                                              @RequestBody CurrencyRequest r) {
+        return service.addCurrency(user, id, r == null ? null : r.currency(), r == null ? null : r.openingAmount());
     }
 
     @PostMapping("/api/shifts/{id}/close")
     public ShiftService.ShiftView close(@AuthenticationPrincipal CurrentUser user, @PathVariable long id,
                                         @RequestBody CloseRequest r) {
         return service.closeOwn(user, id, r == null ? null : r.countedCash(), r == null ? null : r.note(),
-                r == null ? null : r.version());
+                r == null ? null : r.version(), r == null ? null : r.foreignCounts());
     }
 
     @PostMapping("/api/shifts/{id}/admin-close")
     public ShiftService.ShiftView adminClose(@AuthenticationPrincipal CurrentUser user, @PathVariable long id,
                                              @RequestBody CloseRequest r) {
         return service.closeAsAdmin(user, id, r == null ? null : r.countedCash(), r == null ? null : r.note(),
-                r == null ? null : r.reason(), r == null ? null : r.version());
+                r == null ? null : r.reason(), r == null ? null : r.version(), r == null ? null : r.foreignCounts());
     }
 
     @GetMapping("/api/shifts")
@@ -121,6 +134,6 @@ public class ShiftController {
     public ShiftQueries.Movement movement(@AuthenticationPrincipal CurrentUser user, @PathVariable long id,
                                           @RequestBody MovementRequest r) {
         return service.addMovement(user, id, r == null ? null : r.type(), r == null ? null : r.amount(),
-                r == null ? null : r.reason(), r == null ? null : r.requestKey());
+                r == null ? null : r.reason(), r == null ? null : r.requestKey(), r == null ? null : r.currency());
     }
 }

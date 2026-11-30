@@ -54,3 +54,15 @@ backend/*.db
 # Database backups (Settings → Backup): never in Git
 backend/backups/
 **/backups/*.db
+# receipt link secret (A6) and its test copy: never in Git
+backend/receipt-link.key
+backend/test-receipt/
+*.key
+# test backups folder and the uploader test's throwaway key (never commit any key file)
+backend/test-backups/
+backend/test-sync/
+*.key
+# Central sync service (central/) build output
+central/target/
+# the running server's lock file (M5.3)
+*.server-lock

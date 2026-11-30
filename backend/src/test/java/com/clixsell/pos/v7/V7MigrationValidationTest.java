@@ -220,7 +220,7 @@ public class V7MigrationValidationTest {
 
     private Flyway flyway() {
         return Flyway.configure().dataSource(url(), null, null).locations("classpath:db/migration")
-                .baselineOnMigrate(true).baselineVersion("1").load();
+                .baselineOnMigrate(true).baselineVersion("1").target("7").load(); // V7's own behaviour (V8 has its tests)
     }
 
     /** Every table except the schema history (rows in order) plus the whole schema: equal = nothing changed. */
@@ -937,7 +937,7 @@ public class V7MigrationValidationTest {
             for (String t : V7__store_operations.tables(c)) cols.put(t, V7__store_operations.columns(c, t));
             before = V7__store_operations.hashes(c, cols);
         }
-        var result = Flyway.configure().dataSource(url(), null, null).locations("classpath:db/migration").load().migrate();
+        var result = Flyway.configure().dataSource(url(), null, null).locations("classpath:db/migration").target("7").load().migrate();
         assertThat(result.targetSchemaVersion).isEqualTo("7");
         assertThat(result.migrationsExecuted).isEqualTo(1);
         List<Path> backups;
@@ -956,7 +956,7 @@ public class V7MigrationValidationTest {
             for (String t : V7__store_operations.NEW_TABLES) assertThat(n(c, "SELECT COUNT(*) FROM " + t)).as(t).isZero();
         }
         // a second start does nothing
-        assertThat(Flyway.configure().dataSource(url(), null, null).locations("classpath:db/migration").load().migrate()
+        assertThat(Flyway.configure().dataSource(url(), null, null).locations("classpath:db/migration").target("7").load().migrate()
                 .migrationsExecuted).isZero();
     }
 
@@ -964,7 +964,7 @@ public class V7MigrationValidationTest {
     void flyway_newDatabase_V1toV7_noBackupNeeded() throws Exception {
         Path fresh = dir.resolve("fresh.db");
         var result = Flyway.configure().dataSource("jdbc:sqlite:" + fresh + "?foreign_keys=on", null, null)
-                .locations("classpath:db/migration").load().migrate();
+                .locations("classpath:db/migration").target("7").load().migrate();
         assertThat(result.targetSchemaVersion).isEqualTo("7");
         try (Stream<Path> files = Files.list(dir)) {
             assertThat(files.filter(p -> p.getFileName().toString().startsWith(V7__store_operations.BACKUP_PREFIX))).isEmpty();

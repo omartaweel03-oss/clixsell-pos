@@ -1,3 +1,5 @@
+import 'fx.dart';
+
 /// Payment methods of the POS screen (report SR11, Figure 3.2).
 enum PaymentMethod {
   cash('CASH'),
@@ -105,6 +107,7 @@ class Sale {
     this.changeDue,
     this.roundingAdjustment = 0,
     this.amountDue,
+    this.fx,
   });
 
   factory Sale.fromJson(Map<String, dynamic> j) => Sale(
@@ -134,6 +137,7 @@ class Sale {
     changeDue: (j['changeDue'] as num?)?.toDouble(),
     roundingAdjustment: (j['roundingAdjustment'] as num?)?.toDouble() ?? 0,
     amountDue: (j['amountDue'] as num?)?.toDouble(),
+    fx: j['fx'] == null ? null : FxQuote.fromJson(j['fx'] as Map<String, dynamic>),
   );
 
   final int saleId;
@@ -163,6 +167,9 @@ class Sale {
 
   /// What the customer paid (total + rounding); null in answers from before D4.
   final double? amountDue;
+
+  /// V10: the locked conversion of a sale paid with foreign cash (change in ILS); null for ILS.
+  final FxQuote? fx;
 
   int get itemCount => items.length;
 }

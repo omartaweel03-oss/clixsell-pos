@@ -80,6 +80,9 @@ class ProductStore extends ChangeNotifier {
   /// Base URL of the backend (shown in "cannot reach server" messages).
   String get serverUrl => _api.baseUrl;
 
+  /// M5.1: stock movements of one product (read only, from the backend).
+  Future<Map<String, dynamic>> stockHistory(String id) => _api.stockHistory(id);
+
   /// Sorted, de-duplicated supplier names (used for form autocomplete).
   List<String> get suppliers {
     final set = <String>{for (final p in _products) p.supplier.trim()};
@@ -181,8 +184,8 @@ class ProductStore extends ChangeNotifier {
   /// UPDATE: sends the changed product to the backend and stores the result.
   ///
   /// Throws [ApiException] if the backend rejects it or cannot be reached.
-  Future<Product> updateProduct(Product updated) async {
-    final saved = await _api.updateProduct(updated);
+  Future<Product> updateProduct(Product updated, {String? stockReason}) async {
+    final saved = await _api.updateProduct(updated, stockReason: stockReason);
     final index = _products.indexWhere((p) => p.id == saved.id);
     if (index == -1) {
       _products.insert(0, saved);

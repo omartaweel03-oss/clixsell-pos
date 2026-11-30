@@ -49,11 +49,14 @@ public class SaleService {
     private final PackageController.PackageService packages;
     private final ChequeService cheques;
     private final org.springframework.context.ApplicationEventPublisher events;
+    private final com.clixsell.pos.fx.FxCheckout fx;
 
     public SaleService(SaleRepository sales, ProductRepository products, StoreRepository stores,
                        UserRepository users, ActivityLogService activity, ShiftService shifts,
                        PackageController.PackageService packages, ChequeService cheques,
-                       org.springframework.context.ApplicationEventPublisher events) {
+                       org.springframework.context.ApplicationEventPublisher events,
+                       com.clixsell.pos.fx.FxCheckout fx) {
+        this.fx = fx;
         this.sales = sales;
         this.products = products;
         this.stores = stores;
@@ -103,7 +106,14 @@ public class SaleService {
             throw new ConflictException("REQUEST_KEY_USED", "clientRequestId",
                     "This request id was already used for a different sale (invoice " + s.getInvoiceNumber() + ")");
         }
-        SaleResponse response = SaleResponse.from(s);
+        SaleResponse response = view(s);
+        if (response.fx() != null) {
+            // the locked conversion of the first request; today's rate is not looked at again
+            if (r.cashReceived() != null) {
+                throw new ValidationException(Map.of("cashReceived", "This sale was paid in " + s.getCashCurrency()));
+            }
+            return response;
+        }
         BigDecimal change = replayedChange(r, s);
         return change == null ? response : response.withCash(r.cashReceived().doubleValue(), change.doubleValue());
     }
@@ -137,6 +147,10 @@ public class SaleService {
         if (s.getStatus() != SaleStatus.COMPLETED) return false;
         if (r.saleId() != null && !r.saleId().equals(s.getSaleId())) return false;
         if (r.paymentMethod() != s.getPaymentMethod()) return false;
+        String currency = r.cashCurrency() == null ? "ILS" : r.cashCurrency();
+        if (!currency.equals(s.getCashCurrency())) return false;
+        if (com.clixsell.pos.fx.FxCheckout.isForeign(currency)
+                && !com.clixsell.pos.fx.FxCheckout.sameTender(fx.locked(s.getSaleId()), currency, r.cashReceivedForeign())) return false;
         if (r.items() == null || r.items().isEmpty()) return false;
         Map<String, Integer> asked = new java.util.TreeMap<>();
         for (SaleRequest.Line l : r.items()) {
@@ -169,7 +183,8 @@ public class SaleService {
     private SaleResponse completeNew(CurrentUser user, SaleRequest request, String key) {
         Sale sale = openSale(user, request);
         int step = sale.getStore().getCashRoundingMinor();
-        BigDecimal change = cashChange(request, sale, step);
+        boolean foreign = foreignCash(request);
+        BigDecimal change = foreign ? null : cashChange(request, sale, step);
         // feature 9: a cheque sale needs its cheque (checked before anything changes)
         SaleRequest.Cheque cheque = null;
         if (request.paymentMethod() == PaymentMethod.CHEQUE) {
@@ -186,9 +201,17 @@ public class SaleService {
         }
         // the completing user's open cash shift (refused before any change when the store requires one)
         Long shiftId = shifts.shiftForTill(user, true);
+        // V10 foreign cash: every check (rate, shift currency, amount, payable and available ILS change) before the sale is written
+        com.clixsell.pos.fx.FxCheckout.Quote quote = !foreign ? null : fx.quote(sale.getStore().getStoreId(), shiftId,
+                request.cashCurrency(), request.cashReceivedForeign(), request.appliedRateId(), sale.payableMinor());
         sale.completeSale(request.paymentMethod(), shiftId, step);
+        if (quote != null) sale.recordForeignCash(quote.currency(), quote.convertedIlsMinor(), quote.changeIlsMinor());
         if (key != null) sale.setClientRequestId(key);
         Sale saved = sales.save(sale);
+        if (quote != null) {
+            sales.flush(); // the sale and its payment exist; the locked conversion points to them (checked again at COMMIT)
+            fx.record(saved.getSaleId(), saved.getStore().getStoreId(), shiftId, quote);
+        }
         if (cheque != null) {
             sales.flush(); // the sale and its payment exist; the cheque points to them
             cheques.record(saved.getStore().getStoreId(), saved.getSaleId(), user.userId(), cheque);
@@ -213,6 +236,7 @@ public class SaleService {
         events.publishEvent(new SaleCompletedEvent(saved.getStore().getStoreId(), saved.getSaleId(), user.userId(),
                 saved.getPaymentMethod().name(), saved.totalMinor(), saved.payableMinor()));
         SaleResponse response = SaleResponse.from(saved);
+        if (quote != null) return response.withFx(quote);
         return change == null ? response
                 : response.withCash(request.cashReceived().doubleValue(), change.doubleValue());
     }
@@ -245,6 +269,36 @@ public class SaleService {
         return received.subtract(total).setScale(2, RoundingMode.HALF_UP);
     }
 
+    /**
+     * V10: whether the request pays with foreign cash; checks the fields that go with it. Change is always ILS; the whole
+     * invoice is paid in one currency (mixed tender is not offered).
+     */
+    static boolean foreignCash(SaleRequest r) {
+        String c = r.cashCurrency();
+        if (c == null || c.equals("ILS")) {
+            if (r.cashReceivedForeign() != null || r.appliedRateId() != null) {
+                throw new ValidationException(Map.of("cashReceivedForeign", "A foreign amount and rate go with cashCurrency USD, EUR or JOD"));
+            }
+            return false;
+        }
+        if (!com.clixsell.pos.fx.FxService.FOREIGN.contains(c)) {
+            throw new ValidationException(Map.of("cashCurrency", "Cash is ILS, USD, EUR or JOD"));
+        }
+        if (r.paymentMethod() != PaymentMethod.CASH) {
+            throw new ValidationException(Map.of("cashCurrency", "Foreign currency is accepted as cash only"));
+        }
+        if (r.cashReceived() != null) {
+            throw new ValidationException(Map.of("cashReceived", "Send the " + c + " amount in cashReceivedForeign"));
+        }
+        return true;
+    }
+
+    /** The invoice as the API shows it, with the locked foreign-cash conversion of a foreign-cash sale. */
+    SaleResponse view(Sale s) {
+        SaleResponse r = SaleResponse.from(s);
+        return "ILS".equals(s.getCashCurrency()) || s.getSaleId() == null ? r : r.withFx(fx.locked(s.getSaleId()));
+    }
+
     /** Suspends the current invoice (SR9). A resumed invoice keeps its number. */
     public SaleResponse suspend(CurrentUser user, SaleRequest request) {
         Sale sale = openSale(user, request);
@@ -260,7 +314,7 @@ public class SaleService {
 
     @Transactional(readOnly = true)
     public SaleResponse get(long storeId, long saleId) {
-        return SaleResponse.from(find(storeId, saleId));
+        return view(find(storeId, saleId));
     }
 
     /**
@@ -282,7 +336,7 @@ public class SaleService {
     @Transactional(readOnly = true)
     public SaleResponse lookup(long storeId, String code) {
         String c = code == null ? "" : code.trim();
-        return sales.findCompletedByCode(storeId, c).map(SaleResponse::from)
+        return sales.findCompletedByCode(storeId, c).map(this::view)
                 .orElseThrow(() -> new NotFoundException("SALE_NOT_FOUND",
                         "No completed invoice or receipt '" + c + "' in this store"));
     }

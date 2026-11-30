@@ -1,0 +1,6 @@
+# Example only — store server synchronization settings (external file next to the jar, not in Git).
+# The key FILE path; the key itself never goes into properties, the database, backups or logs.
+clixsell.sync.private-key-file=/etc/clixsell/sync/store.key
+clixsell.sync.interval-ms=15000
+clixsell.sync.batch-size=200
+# central URL, key id and on/off are set by the System Admin: PUT /api/sync/config

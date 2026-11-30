@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
  * POST /api/auth/logout   ends this login          (logged in)
  * GET  /api/auth/me       the logged-in user       (logged in)
  * PUT  /api/auth/me/password  own password      (System Admin, Store Admin; not Cashier)
+ * PUT  /api/auth/me/email     own optional e-mail (System Admin, Store Admin; not Cashier)
  * </pre>
  */
 @RestController
@@ -26,10 +27,21 @@ public class AuthController {
 
     private final AuthService auth;
     private final UserRepository users;
+    private final com.clixsell.pos.user.StaffService staff;
 
-    public AuthController(AuthService auth, UserRepository users) {
+    public AuthController(AuthService auth, UserRepository users, com.clixsell.pos.user.StaffService staff) {
         this.auth = auth;
         this.users = users;
+        this.staff = staff;
+    }
+
+    /** V9: the logged-in administrator's own e-mail (null or blank clears it). */
+    @PutMapping("/me/email")
+    @org.springframework.transaction.annotation.Transactional
+    public com.clixsell.pos.user.UserResponse setOwnEmail(@AuthenticationPrincipal CurrentUser user,
+                                                         @RequestBody com.clixsell.pos.user.EmailRequest body) {
+        com.clixsell.pos.user.User u = users.findById(user.userId()).orElseThrow();
+        return com.clixsell.pos.user.UserResponse.from(staff.setEmail(u, body == null ? null : body.email()));
     }
 
     @PostMapping("/login")

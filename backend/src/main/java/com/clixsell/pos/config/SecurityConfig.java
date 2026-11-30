@@ -72,12 +72,19 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
                         // Offline & Sync M1: is the local backend up? No data, no login needed.
                         .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
+                        // A6: the customer's read-only receipt page (an unguessable link; rate-limited)
+                        .requestMatchers(HttpMethod.GET, "/r/*").permitAll()
                         // Own password (Settings → Profile): admins only. Cashier passwords
                         // are set by their Store Admin (/api/store/cashiers/{id}/password).
-                        .requestMatchers("/api/auth/me/password").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
+                        .requestMatchers("/api/auth/me/password", "/api/auth/me/email").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
                         .requestMatchers("/api/auth/me/security-status").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
                         .requestMatchers("/api/auth/**").authenticated()
                         .requestMatchers("/api/admin/**").hasRole("SYSTEM_ADMIN")
+                        // Phase 2/3: synchronisation status (Store Admin: own store; System Admin: all)
+                        // Phase 3: central URL / key id / on-off and "send now": System Admin only
+                        .requestMatchers(org.springframework.http.HttpMethod.PUT, "/api/sync/config").hasRole("SYSTEM_ADMIN")
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/sync/run").hasRole("SYSTEM_ADMIN")
+                        .requestMatchers("/api/sync/**").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
                         .requestMatchers("/api/store/cashiers", "/api/store/cashiers/**").hasRole("STORE_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/store").hasAnyRole("STORE_ADMIN", "CASHIER")
                         // Store settings (tax, discount, address, phone): own store's Store Admin.
@@ -104,6 +111,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/favorites").hasRole("STORE_ADMIN")
                         // Cheques (feature 9): Store Admin only.
                         .requestMatchers("/api/cheques", "/api/cheques/**", "/api/cheque-refunds/**").hasRole("STORE_ADMIN")
+                        // Foreign cash rates (V10): store users read today's rates; everything else is the Store Admin's.
+                        .requestMatchers(HttpMethod.GET, "/api/fx/rates").hasAnyRole("STORE_ADMIN", "CASHIER")
+                        .requestMatchers("/api/fx", "/api/fx/**").hasRole("STORE_ADMIN")
                         // Cash drawers and shifts (V7): store users; admin-only actions are checked by ShiftService.
                         .requestMatchers("/api/drawers", "/api/drawers/**", "/api/shifts", "/api/shifts/**")
                         .hasAnyRole("STORE_ADMIN", "CASHIER")
@@ -117,11 +127,16 @@ public class SecurityConfig {
     /**
      * Allows the Flutter app running in Chrome (http://localhost:&lt;any port&gt;)
      * to call this API. Without this, the browser blocks the requests (CORS).
+     * Other devices of the store's network: only the exact origins listed in
+     * clixsell.cors.allowed-origins (validated by {@link LanOrigins}; empty by default).
      */
     @Bean
-    public CorsConfigurationSource corsConfigurationSource() {
+    public CorsConfigurationSource corsConfigurationSource(
+            @org.springframework.beans.factory.annotation.Value("${clixsell.cors.allowed-origins:}") String lanOrigins) {
         CorsConfiguration cors = new CorsConfiguration();
         cors.setAllowedOriginPatterns(List.of("http://localhost:[*]", "http://127.0.0.1:[*]"));
+        List<String> lan = LanOrigins.parse(lanOrigins);
+        if (!lan.isEmpty()) cors.setAllowedOrigins(lan);
         // The product export file name and count (the browser hides other response headers).
         cors.setExposedHeaders(List.of("Content-Disposition", "X-Product-Count", "Idempotent-Replay"));
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
