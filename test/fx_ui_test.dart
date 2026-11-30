@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:clixsell_pos/l10n/fx_strings.dart';
 import 'package:clixsell_pos/main.dart';
 import 'package:clixsell_pos/models/cash_shift.dart';
 import 'package:clixsell_pos/models/fx.dart';
@@ -208,6 +209,13 @@ void main() {
     await _login(tester, backend, 'shini.cashier', 'Cashier-Pass-1');
     expect(_k('fxSettingsPanel'), findsNothing);
     expect(backend.fxRequests.where((r) => r.contains('/policies')), isEmpty);
+  });
+
+  test('FX texts never replace an existing message (e.g. the cash-out limit of a cheque refund payout)', () {
+    final f = FxStrings.forLanguage(arabic: false);
+    for (final code in ['CASH_OUT_TOO_LARGE', 'DRAWER_INSUFFICIENT', 'SHIFT_REQUIRED', 'SHIFT_CLOSED']) {
+      expect(f.forCode(code), isNull, reason: code);
+    }
   });
 }
 

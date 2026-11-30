@@ -128,7 +128,6 @@ class FxStrings {
       'هذا السعر بعيد عن السعر المرجعي المنشور. أكّد لاستخدامه.',
     ),
     'STALE_POLICY' => _t('The policy was changed meanwhile; reload it.', 'تغيّرت السياسة في هذه الأثناء؛ أعد تحميلها.'),
-    'CASH_OUT_TOO_LARGE' => _t('The drawer does not hold that much of this currency.', 'لا يحتوي الدرج هذا المبلغ من هذه العملة.'),
     _ => null,
   };
 }
