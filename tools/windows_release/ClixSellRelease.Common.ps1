@@ -27,7 +27,8 @@ function Invoke-Capture([string]$Exe, [string[]]$Arguments = @()) {
 
 # Runs a program with its output shown live; stops the build when it fails.
 function Invoke-Checked([string]$What, [string]$Exe, [string[]]$Arguments = @()) {
-  & $Exe @Arguments
+  # Out-Host: the program's output is shown, never returned (a function's return value stays clean)
+  & $Exe @Arguments | Out-Host
   if ($LASTEXITCODE -ne 0) { Stop-Build "$What failed (exit code $LASTEXITCODE). See the messages above." }
 }
 

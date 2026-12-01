@@ -65,7 +65,7 @@ if ($SkipBackendTests -and -not $DevBuild) { Stop-Build '-SkipBackendTests is al
 
 # ── 1. Tools ────────────────────────────────────────────────────────────────────────────────
 Write-Step '1/9 Checking the build tools'
-foreach ($tool in 'git', 'flutter', 'java', 'jdeps', 'jlink', 'jar') {
+foreach ($tool in 'git', 'flutter', 'java', 'javac', 'jdeps', 'jlink', 'jar') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { Stop-Build "$tool is not on PATH (see ClixSell_Windows_PA21_Build_Guide_AR.txt)." }
 }
 $javaVersion = Invoke-Capture 'java' @('-XshowSettings:properties', '-version')
@@ -187,7 +187,7 @@ try {
     if ($detected.Code -ne 0 -or $moduleLine -notmatch '^[a-z0-9.]+(,[a-z0-9.]+)*$') {
       $runtimeMode = 'full'; $runtimeReason = "jdeps could not list the modules: $moduleLine"
     } else {
-      $modules = @($moduleLine.Split(',') + $extra | Sort-Object -Unique)
+      $modules = @(@($moduleLine.Split(',')) + @($extra) | Where-Object { $_ } | Sort-Object -Unique)
     }
   }
 
@@ -227,15 +227,25 @@ try {
         try { if ((Invoke-RestMethod -Uri "$base/health" -TimeoutSec 3).status -eq 'UP') { $up = $true; break } } catch { }
       }
       if (-not $up) { return "the backend did not answer /api/health within 180 s (exited: $($proc.HasExited)); see $log" }
-      $login = Invoke-RestMethod -Method Post -Uri "$base/auth/login" -ContentType 'application/json' -Body '{"username":"shini.cashier","password":"Cashier-Pass-1"}' -TimeoutSec 15
-      if (-not $login.token) { return 'login on the demo database returned no token' }
-      $products = Invoke-RestMethod -Uri "$base/products" -Headers @{ Authorization = "Bearer $($login.token)" } -TimeoutSec 15
-      if (@($products).Count -lt 1) { return 'the demo database returned no products' }
+      # the demo profile adds its data just AFTER /health answers: retry login and products for up to 60 s
+      $login = $null; $products = @()
+      for ($i = 0; $i -lt 60; $i++) {
+        try {
+          if (-not $login) {
+            $login = Invoke-RestMethod -Method Post -Uri "$base/auth/login" -ContentType 'application/json' -Body '{"username":"shini.cashier","password":"Cashier-Pass-1"}' -TimeoutSec 15
+          }
+          $products = @(Invoke-RestMethod -Uri "$base/products" -Headers @{ Authorization = "Bearer $($login.token)" } -TimeoutSec 15)
+          if ($products.Count -ge 1) { break }
+        } catch { $login = $null }
+        Start-Sleep -Seconds 1
+      }
+      if (-not $login -or -not $login.token) { return 'demo login did not succeed within 60 s' }
+      if ($products.Count -lt 1) { return 'the demo database returned no products within 60 s' }
       $text = if (Test-Path $log) { Get-Content $log -Raw } else { '' }
       foreach ($bad in 'ClassNotFoundException', 'NoClassDefFoundError', 'UnsatisfiedLinkError', 'NoSuchProviderException', 'module not found') {
         if ($text -match $bad) { return "the server log contains $bad (a runtime module is missing); see $log" }
       }
-      $script:smokeDetail = "health UP, login OK, $(@($products).Count) products (port $port, disposable DB)"
+      $script:smokeDetail = "health UP, login OK, products listed (port $port, disposable DB)"
       return $null
     } catch {
       return "smoke test request failed: $($_.Exception.Message); see $log"
@@ -249,24 +259,41 @@ try {
   foreach ($d in 'app', 'server', 'config') { New-Item -ItemType Directory -Path (Join-Path $staging $d) | Out-Null }
   Copy-Item $backendJar (Join-Path $staging 'server\clixsell-backend.jar')
 
+  # Algorithms and locale data loaded BY NAME (invisible to jdeps and to the HTTP smoke test):
+  # compiled with the JDK's javac, run with the new runtime.
+  $probeDir = Join-Path $work 'probe'
+  New-Item -ItemType Directory -Path $probeDir | Out-Null
+  Copy-Item (Join-Path $PSScriptRoot 'RuntimeProbe.java') $probeDir
+  Invoke-Checked 'javac RuntimeProbe' 'javac' @('-d', $probeDir, (Join-Path $probeDir 'RuntimeProbe.java'))
+  function Test-RuntimeProbe([string]$Runtime) {
+    $r = Invoke-Capture (Join-Path $Runtime 'bin\java.exe') @('-cp', $probeDir, 'RuntimeProbe')
+    if ($r.Code -ne 0) { return "runtime probe failed: $($r.Output)" }
+    $script:probeDetail = ($r.Output.Split("`n") | Where-Object { $_ -like 'OK*' }).Count
+    return $null
+  }
+
   $runtime = New-Runtime $runtimeMode $modules
-  $problem = Test-RuntimeWithBackend $runtime $runtimeMode
+  $problem = Test-RuntimeProbe $runtime
+  if (-not $problem) { $problem = Test-RuntimeWithBackend $runtime $runtimeMode }
   if ($problem -and $runtimeMode -eq 'minimal') {
     Write-Warn2 "Minimal runtime failed its check: $problem. Falling back to the full JDK module set."
     $runtimeReason = "minimal runtime failed: $problem"
     $runtimeMode = 'full'
     $runtime = New-Runtime 'full' @()
-    $problem = Test-RuntimeWithBackend $runtime 'full'
+    $problem = Test-RuntimeProbe $runtime
+    if (-not $problem) { $problem = Test-RuntimeWithBackend $runtime 'full' }
   }
   if ($problem) { Stop-Build "The backend does not run with the bundled runtime: $problem" }
   Copy-Item $runtime (Join-Path $staging 'runtime') -Recurse
   if (-not (Test-Path (Join-Path $staging 'runtime\bin\javaw.exe'))) { Stop-Build 'runtime\bin\javaw.exe missing (needed to run without a console window).' }
-  $runtimeModules = (Invoke-Capture (Join-Path $staging 'runtime\bin\java.exe') @('--list-modules')).Output.Split("`n") |
-    ForEach-Object { ($_ -split '@')[0].Trim() } | Where-Object { $_ }
+  # only "module@version" lines (a JAVA_TOOL_OPTIONS notice on stderr is not a module)
+  $runtimeModules = @((Invoke-Capture (Join-Path $staging 'runtime\bin\java.exe') @('--list-modules')).Output.Split("`n") |
+    Where-Object { $_.Trim() -match '^[a-z][a-z0-9.]*@' } | ForEach-Object { ($_.Trim() -split '@')[0] })
   $runtimeRelease = Get-Content (Join-Path $staging 'runtime\release') -Raw
   $runtimeJavaVersion = if ($runtimeRelease -match 'JAVA_RUNTIME_VERSION="([^"]+)"') { $Matches[1] } else { $javaRuntimeVersion }
   $runtimeImplementor = if ($runtimeRelease -match 'IMPLEMENTOR="([^"]+)"') { $Matches[1] } else { $javaVendor }
   Add-Check 'Bundled runtime' "$runtimeMode, $(@($runtimeModules).Count) modules, $runtimeImplementor $runtimeJavaVersion$(if ($runtimeReason) { " ($runtimeReason)" })"
+  Add-Check 'Runtime probe (Ed25519, EC/ECDH/X25519, ECDHE TLS, Arabic locale)' "$($script:probeDetail) checks OK"
   Add-Check 'Backend started with the bundled runtime' $script:smokeDetail
 
   # ── 6. App files and configuration templates ─────────────────────────────────────────────
@@ -346,7 +373,13 @@ try {
 } finally {
   if (-not $KeepWorkDir) {
     Invoke-Capture 'git' @('-C', $repo, 'worktree', 'remove', '--force', $src) | Out-Null
-    Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+    # a just-stopped Java process may hold its files for a moment: retry, then tidy Git's worktree list
+    for ($i = 0; $i -lt 10 -and (Test-Path $work); $i++) {
+      Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+      if (Test-Path $work) { Start-Sleep -Seconds 2 }
+    }
+    Invoke-Capture 'git' @('-C', $repo, 'worktree', 'prune') | Out-Null
+    if (Test-Path $work) { Write-Warn2 "Could not delete $work (files in use). Delete it by hand before building this commit again." }
   }
 }
 
