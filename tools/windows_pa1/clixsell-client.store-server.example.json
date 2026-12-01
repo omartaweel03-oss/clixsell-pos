@@ -1,0 +1,12 @@
+{
+  "mode": "store-server",
+  "serverUrl": "http://localhost:8080/api",
+  "server": {
+    "autoStart": true,
+    "java": "runtime/bin/javaw.exe",
+    "jar": "server/clixsell-backend.jar",
+    "database": "C:/ProgramData/ClixSell/data/clixsell.db",
+    "logFile": "C:/ProgramData/ClixSell/logs/server.log",
+    "arguments": ["--clixsell.backup.dir=C:/ProgramData/ClixSell/backups"]
+  }
+}

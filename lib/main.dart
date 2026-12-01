@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'config/api_config.dart';
+import 'desktop/desktop_startup.dart';
 import 'models/app_user.dart';
 import 'screens/app_shell.dart';
 import 'screens/auth/login_page.dart';
+import 'screens/startup/server_gate.dart';
 import 'services/api_http.dart';
 import 'services/product_api_client.dart';
 import 'state/auth_session.dart';
@@ -14,11 +17,27 @@ import 'state/pos_cart.dart';
 import 'state/product_store.dart';
 import 'theme/app_theme.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   // The language chosen last time on this device (Settings → Language).
   final language = await LanguagePreference.load();
-  runApp(ClixSellApp(http: ApiHttp(), initialLocale: language));
+  // Native desktop app (Windows, P-A1): the server address comes from clixsell-client.json and the
+  // start screen gets a working store server first. Web: null, unchanged (built-in API_BASE_URL).
+  final desktop = await loadDesktopStartup(args, defaultServerUrl: ApiConfig.baseUrl);
+  if (desktop == null) {
+    runApp(ClixSellApp(http: ApiHttp(), initialLocale: language));
+    return;
+  }
+  runApp(
+    ServerGate(
+      startup: desktop,
+      locale: language,
+      builder: (config) => ClixSellApp(
+        http: ApiHttp(baseUrl: config.serverUrl),
+        initialLocale: language,
+      ),
+    ),
+  );
 }
 
 /// Root widget of ClixSell POS.
