@@ -114,6 +114,11 @@ runtime's own security updates belong to the installer/update phases. Customers 
 ## Database location and safety
 
 * P-A1 test package: its own demo database in `demo-data\` of the package (demo profile). No real data.
+  Its server listens on `127.0.0.1` only (`--server.address=127.0.0.1`) because the demo profile has
+  publicly known passwords; `-AllowLan` (cashier test on a second computer) opens it to the store network.
+* Network exposure (commercial): Spring Boot listens on all interfaces unless `server.address` is set.
+  The main computer must be reachable on the store network only: firewall rule for the Private profile
+  and the ClixSell port, never Public; cashier-only installations need no inbound rule.
 * Commercial (installer phase, proposal): `C:\ProgramData\ClixSell\data\clixsell.db`, outside
   `Program Files`, so uninstalling or updating the app never touches it. NTFS: full control for the
   service account and Administrators only; cashiers' Windows accounts have no access (they use the API).

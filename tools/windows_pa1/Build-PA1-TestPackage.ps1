@@ -14,6 +14,10 @@ What it makes (in -Output, default C:\ClixSell\ClixSell_PA1):
   clixsell-client.json              Mode A: start the server on port 8280 with the demo profile
   clixsell-client.cashier.json      Mode B example (not used unless started with --config=)
 
+Network: by default the test server listens ONLY on this computer (127.0.0.1): it is a demo server with
+publicly known demo passwords. -AllowLan lets other computers of the store network reach it (needed only
+for the Mode B cashier test, W-13); then allow the port in Windows Firewall for PRIVATE networks only.
+
 Safety: it refuses to use an existing -Output folder (it never overwrites a database), it only uses
 the demo profile with its own database in demo-data, and it installs nothing in Windows (no service,
 no firewall rule, no registry). The desktop shortcut is optional (-CreateShortcut).
@@ -25,6 +29,7 @@ param(
   # clixsell-backend.jar built from main 9bdca1f (backend unchanged since, also on this branch)
   [string]$ExpectedJarSha256 = '1A6C152BF82C0300E0F457481F238BB1575287BDCF5CB7AE80B5F9701550E521',
   [int]$Port = 8280,
+  [switch]$AllowLan,
   [switch]$CreateShortcut
 )
 $ErrorActionPreference = 'Stop'
@@ -68,16 +73,18 @@ if (-not (Test-Path (Join-Path $Output 'runtime\bin\javaw.exe'))) { Fail 'runtim
 
 Step 'Writing the settings files'
 $demo = Join-Path $Output 'demo-data'
+$serverArgs = @('--spring.profiles.active=demo', "--clixsell.backup.dir=$demo\backups")
+if (-not $AllowLan) { $serverArgs += '--server.address=127.0.0.1' }
 $store = [ordered]@{
   mode      = 'store-server'
-  serverUrl = "http://localhost:$Port/api"
+  serverUrl = "http://127.0.0.1:$Port/api"
   server    = [ordered]@{
     autoStart   = $true
     java        = 'runtime/bin/javaw.exe'
     jar         = 'server/clixsell-backend.jar'
     database    = 'demo-data/clixsell-pa1-demo.db'
     logFile     = 'demo-data/logs/server.log'
-    arguments   = @('--spring.profiles.active=demo', "--clixsell.backup.dir=$demo\backups")
+    arguments   = $serverArgs
     environment = [ordered]@{ CLIXSELL_RECEIPT_KEY_FILE = "$demo\receipt-link.key" }
   }
 }
@@ -89,6 +96,7 @@ ClixSell POS - P-A1 Windows test package (not the commercial installer)
 app commit: $commit (uncommitted changes in lib/windows/pubspec: $dirty)
 server: clixsell-backend.jar SHA-256 $hash
 server port: $Port, demo profile, database: $demo\clixsell-pa1-demo.db
+reachable from: $(if ($AllowLan) { 'the store network (-AllowLan)' } else { 'this computer only (127.0.0.1)' })
 built: $(Get-Date -Format 'yyyy-MM-dd HH:mm')
 "@
 Write-Utf8NoBom (Join-Path $Output 'VERSION.txt') $version
