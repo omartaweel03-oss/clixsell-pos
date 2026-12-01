@@ -204,6 +204,27 @@ void main() {
     expect(c.server!.port, 8080);
   });
 
+  test(
+    'the release templates in tools/windows_release are valid (service-managed server: no auto-start)',
+    () {
+      final store = parse(
+        File(
+          'tools/windows_release/templates/clixsell-client.store-server.json',
+        ).readAsStringSync(),
+      );
+      expect(store.mode, DesktopMode.storeServer);
+      expect(store.serverUrl, 'http://127.0.0.1:8080/api');
+      expect(store.canStartServer, isFalse);
+      final cashier = parse(
+        File(
+          'tools/windows_release/templates/clixsell-client.cashier.json',
+        ).readAsStringSync(),
+      );
+      expect(cashier.mode, DesktopMode.cashier);
+      expect(cashier.canStartServer, isFalse);
+    },
+  );
+
   test('the example files in tools/windows_pa1 are valid', () {
     final store = parse(
       File(

@@ -1,0 +1,4 @@
+{
+  "mode": "cashier",
+  "serverUrl": "http://MAIN-COMPUTER-ADDRESS:8080/api"
+}

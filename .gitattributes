@@ -1,0 +1,4 @@
+# Genuine Bank of Israel responses, kept byte for byte: their SHA-256 is checked by
+# BoiReferenceRatesTest (see backend/src/test/resources/fx/boi/README.md). Never convert line
+# endings (Git for Windows' default core.autocrlf=true would turn LF into CRLF on checkout).
+backend/src/test/resources/fx/boi/*.csv -text

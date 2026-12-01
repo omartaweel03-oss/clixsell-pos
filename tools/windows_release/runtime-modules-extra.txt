@@ -1,0 +1,13 @@
+# Java modules added to the jdeps result for the bundled runtime (one per line).
+# jdeps only sees static class references; these are loaded by name at run time.
+# Every line here must be justified; the build smoke-tests the backend with the final runtime.
+# Ed25519 (central sync request signatures, SyncUploader/installation keys), EC, ECDH, X25519 and the
+# ECDHE TLS cipher suites used by HTTPS (central sync, exchange-rate provider). Provider SunEC, loaded
+# by algorithm name: jdeps cannot see it. Verified missing without it (Ed25519 KeyPairGenerator not
+# available, 0 ECDHE suites).
+jdk.crypto.ec
+# Locale data beyond English (Arabic and others): same number/date formatting as the full JDK the
+# owner tested with in P-A1 (the JVM's default locale follows Windows).
+jdk.localedata
+# Extended character sets (e.g. windows-1256) if a file or request names one: same as the full JDK.
+jdk.charsets
