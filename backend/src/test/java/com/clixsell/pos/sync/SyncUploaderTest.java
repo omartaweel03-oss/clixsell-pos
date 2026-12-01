@@ -21,6 +21,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.KeyPair;
 import java.security.MessageDigest;
@@ -290,10 +292,26 @@ class SyncUploaderTest extends ApiTestBase {
         assertThat(n("SELECT COUNT(*) FROM sync_outbox WHERE status = 'ACKED'")).isZero();
         refuse = false;
         received.clear();
-        Files.setPosixFilePermissions(KEY, PosixFilePermissions.fromString("rw-r--r--"));
+        if (posix(KEY)) {
+            // POSIX (Linux, macOS): a key that others can read is refused (SyncKeys.load)
+            Files.setPosixFilePermissions(KEY, PosixFilePermissions.fromString("rw-r--r--"));
+            assertThat(uploader.runOnce(true)).isEqualTo(SyncUploader.Outcome.KEY_PROBLEM);
+            assertThat(received).isEmpty();
+            assertThat(n("SELECT COUNT(*) FROM sync_state WHERE last_error_code = 'SYNC_KEY_FILE_PERMISSIONS'")).isEqualTo(1);
+            Files.setPosixFilePermissions(KEY, PosixFilePermissions.fromString("rw-------"));
+        }
+        // every platform (Windows has no POSIX permissions): a key file that is not a usable key stops the
+        // upload before anything is sent, and nothing is acknowledged
+        Files.writeString(KEY, SyncKeys.HEADER + "\nnot-a-key\n", StandardCharsets.US_ASCII);
         assertThat(uploader.runOnce(true)).isEqualTo(SyncUploader.Outcome.KEY_PROBLEM);
         assertThat(received).isEmpty();
-        assertThat(n("SELECT COUNT(*) FROM sync_state WHERE last_error_code = 'SYNC_KEY_FILE_PERMISSIONS'")).isEqualTo(1);
+        assertThat(n("SELECT COUNT(*) FROM sync_state WHERE last_error_code = 'SYNC_KEY_FILE_INVALID'")).isEqualTo(1);
+        assertThat(n("SELECT COUNT(*) FROM sync_outbox WHERE status = 'ACKED'")).isZero();
+    }
+
+    /** Same test as SyncKeys / ReceiptLinks use to decide whether POSIX owner-only permissions apply. */
+    static boolean posix(Path file) {
+        return Files.getFileAttributeView(file, PosixFileAttributeView.class) != null;
     }
 
     @Test
@@ -302,7 +320,13 @@ class SyncUploaderTest extends ApiTestBase {
         Files.deleteIfExists(file);
         ByteArrayOutputStream out = new ByteArrayOutputStream(), err = new ByteArrayOutputStream();
         assertThat(SyncKeys.keygenCli(new String[]{file.toString()}, new PrintStream(out), new PrintStream(err))).isZero();
-        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(file))).isEqualTo("rw-------");
+        if (posix(file)) {
+            assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(file))).isEqualTo("rw-------");
+        } else {
+            // Windows (NTFS): no POSIX permissions; the file takes the ACL of its folder, which the installer
+            // restricts (C:\ProgramData\ClixSell\keys). The file system must at least support ACLs.
+            assertThat(Files.getFileAttributeView(file, AclFileAttributeView.class)).isNotNull();
+        }
         String text = out.toString(StandardCharsets.UTF_8);
         String pub = text.lines().filter(l -> l.startsWith("MCow")).findFirst().orElseThrow();
         assertThat(text).contains("Fingerprint (compare it by phone or in person): " + SyncKeys.fingerprint(pub));

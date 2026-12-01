@@ -151,8 +151,14 @@ class PublicReceiptPageTest extends ApiTestBase {
         link(shini.cashierToken(), saleA);
         java.nio.file.Path key = java.nio.file.Path.of("test-receipt", "receipt-link.key");
         assertThat(key).exists();
-        assertThat(java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(key)))
-                .isEqualTo("rw-------");
+        if (java.nio.file.Files.getFileAttributeView(key, java.nio.file.attribute.PosixFileAttributeView.class) != null) {
+            // POSIX (Linux, macOS): owner-only, as ReceiptLinks creates it
+            assertThat(java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(key)))
+                    .isEqualTo("rw-------");
+        } else {
+            // Windows (NTFS): the file takes the ACL of its folder (restricted by the installer); ACLs must exist
+            assertThat(java.nio.file.Files.getFileAttributeView(key, java.nio.file.attribute.AclFileAttributeView.class)).isNotNull();
+        }
         String secret = java.nio.file.Files.readString(key).trim();
         assertThat(db.queryForObject("SELECT COUNT(*) FROM sqlite_master WHERE sql LIKE '%link%key%'", Long.class)).isZero();
         assertThat(secret).hasSizeGreaterThanOrEqualTo(43);
