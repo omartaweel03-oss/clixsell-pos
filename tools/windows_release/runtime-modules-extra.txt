@@ -1,0 +1,3 @@
+# Java modules added to the jdeps result for the bundled runtime (one per line).
+# jdeps only sees static class references; these are loaded by name at run time.
+# Every line here must be justified; the build smoke-tests the backend with the final runtime.
