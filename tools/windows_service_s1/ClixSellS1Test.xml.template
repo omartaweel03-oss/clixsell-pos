@@ -1,0 +1,39 @@
+<!--
+  ClixSell P-A2.2 S1 - TEMPORARY TEST SERVICE (WinSW 2.12.0). Not a production service.
+  Filled in by Install-ClixSellS1TestService.ps1; every placeholder in double braces is replaced (values XML-escaped).
+  Each setting below was checked against the WinSW v2.12.0 source (src/WinSW.Core):
+   - startmode Manual: WinSW's DEFAULT is Automatic; Manual means it never starts with Windows.
+   - executable java.exe, NOT javaw.exe: WinSW stops a process by attaching to its console and sending
+     Ctrl+C (ProcessHelper.SendCtrlC); javaw has no console, so it would be killed at once (no graceful
+     shutdown). hidewindow=true starts java.exe with a hidden console (CreateNoWindow): nothing is shown.
+   - stoptimeout 45 sec: WinSW's default is 15 sec, shorter than Spring Boot's 30 s graceful phase.
+   - onfailure restart: used when the Java process ends unexpectedly with a non-zero exit code
+     (WrapperService: not reported as stopped, so Windows applies these recovery actions).
+-->
+<service>
+  <id>{{SERVICE_ID}}</id>
+  <name>{{SERVICE_NAME}}</name>
+  <description>TEMPORARY ClixSell P-A2.2 S1 test (demo data only, 127.0.0.1:{{PORT}}). Remove with Remove-ClixSellS1TestService.ps1.</description>
+
+  <startmode>Manual</startmode>
+
+  <executable>{{JAVA_EXE}}</executable>
+  <arguments>-jar "{{JAR}}" --server.port={{PORT}} --server.address=127.0.0.1 --spring.profiles.active=demo "--clixsell.backup.dir={{TRIAL}}\demo-data\backups" "--logging.file.name={{TRIAL}}\logs\server.log"</arguments>
+  <workingdirectory>{{TRIAL}}\demo-data</workingdirectory>
+  <hidewindow>true</hidewindow>
+
+  <env name="CLIXSELL_DB_PATH" value="{{TRIAL}}\demo-data\clixsell-s1-demo.db"/>
+  <env name="CLIXSELL_RECEIPT_KEY_FILE" value="{{TRIAL}}\demo-data\receipt-link.key"/>
+
+  <stoptimeout>45 sec</stoptimeout>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="none"/>
+  <resetfailure>1 hour</resetfailure>
+
+  <logpath>{{TRIAL}}\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+</service>
