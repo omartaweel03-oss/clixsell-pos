@@ -175,6 +175,47 @@ jobs:
           Write-Host "Authenticode: $((Get-AuthenticodeSignature $exe).Status) (TEST BUILD: not signed yet)"
           Get-Content (Join-Path $dir 'INSTALLER-BUILD.txt')
 
+      - name: Security scan (Microsoft Defender, current signatures) and signature inventory
+        shell: pwsh
+        run: |
+          # Evidence, not assumptions: the build FAILS if Defender cannot scan or finds anything.
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          if (-not (Test-Path $mp)) { throw 'Microsoft Defender (MpCmdRun.exe) is not available: no scan, no artifact' }
+          & $mp -SignatureUpdate | Out-Host
+          $status = Get-MpComputerStatus
+          $report = New-Object System.Collections.Generic.List[string]
+          $report.Add('ClixSell TEST BUILD - security scan (GitHub Actions, windows-2022)')
+          $report.Add("commit:             $env:GITHUB_SHA")
+          $report.Add("defender engine:    $($status.AMEngineVersion)")
+          $report.Add("defender signature: $($status.AntivirusSignatureVersion) (updated $($status.AntivirusSignatureLastUpdated))")
+          $targets = @((Join-Path $env:INSTALLER_DIR 'ClixSell_Setup.exe'), $env:RELEASE_DIR)
+          foreach ($t in $targets) {
+            & $mp -Scan -ScanType 3 -File $t -DisableRemediation | Out-Host
+            $code = $LASTEXITCODE
+            $report.Add("scan $t : exit $code $(if ($code -eq 0) { '(no threats found)' } elseif ($code -eq 2) { '(THREAT FOUND)' } else { '(scan did not complete)' })")
+            if ($code -ne 0) { $report | Out-Host; throw "Defender scan of $t returned $code" }
+          }
+          $detections = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.Resources -match 'ClixSell' })
+          $report.Add("defender detections for ClixSell files: $($detections.Count)")
+          if ($detections.Count -gt 0) { $report | Out-Host; throw 'Defender reported detections for ClixSell files' }
+          # Authenticode status of every executable and library shipped (unsigned files lower download reputation)
+          $report.Add('')
+          $report.Add('Authenticode inventory (status  signer  file):')
+          $files = @(Get-Item (Join-Path $env:INSTALLER_DIR 'ClixSell_Setup.exe')) + @(Get-ChildItem $env:RELEASE_DIR -Recurse -File -Include *.exe, *.dll)
+          $groups = @{}
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            $who = if ($sig.SignerCertificate) { ($sig.SignerCertificate.Subject -split ',')[0] } else { '-' }
+            $rel = $f.FullName.Replace($env:RELEASE_DIR, 'release').Replace($env:INSTALLER_DIR, 'installer')
+            $report.Add(('  {0,-12} {1,-40} {2}' -f $sig.Status, $who, $rel))
+            $groups["$($sig.Status)"] = 1 + [int]$groups["$($sig.Status)"]
+          }
+          $report.Add("summary: $(($groups.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ')")
+          $out = Join-Path $env:INSTALLER_DIR 'SECURITY-SCAN.txt'
+          [IO.File]::WriteAllText($out, (($report -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
+          Get-Content $out
+          $global:LASTEXITCODE = 0
+
       - name: Upload the TEST BUILD installer as a workflow artifact (no GitHub Release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
@@ -185,6 +226,7 @@ jobs:
             ${{ env.INSTALLER_DIR }}\ClixSell_Setup.exe
             ${{ env.INSTALLER_DIR }}\ClixSell_Setup.exe.sha256
             ${{ env.INSTALLER_DIR }}\INSTALLER-BUILD.txt
+            ${{ env.INSTALLER_DIR }}\SECURITY-SCAN.txt
             ${{ env.RELEASE_DIR }}\BUILD-VERIFICATION.txt
             ${{ env.RELEASE_DIR }}\VERSION
             ${{ env.RELEASE_DIR }}\release.json

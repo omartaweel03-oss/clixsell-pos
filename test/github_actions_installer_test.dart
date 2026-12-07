@@ -119,4 +119,50 @@ void main() {
       expect(upload, isNot(contains('.db')));
     },
   );
+
+  test(
+    'every build is scanned by Microsoft Defender with current signatures; detection or no scan fails the build',
+    () {
+      final scan = code.substring(
+        code.indexOf('Security scan (Microsoft Defender'),
+        code.indexOf('Upload the TEST BUILD installer'),
+      );
+      expect(scan, contains('-SignatureUpdate'));
+      expect(scan, contains('-Scan -ScanType 3 -File'));
+      expect(scan, contains("throw \"Defender scan of \$t returned \$code\""));
+      expect(
+        scan,
+        contains(
+          "throw 'Microsoft Defender (MpCmdRun.exe) is not available: no scan, no artifact'",
+        ),
+      );
+      expect(scan, contains('Get-AuthenticodeSignature'));
+      expect(
+        code.substring(code.indexOf('Upload the TEST BUILD installer')),
+        contains(r'\SECURITY-SCAN.txt'),
+      );
+    },
+  );
+
+  test(
+    'the installer carries complete publisher metadata (still unsigned until a certificate is approved)',
+    () {
+      final iss = File(
+        'tools/windows_installer/ClixSell.iss',
+      ).readAsStringSync();
+      for (final line in [
+        'AppPublisherURL=',
+        'VersionInfoCopyright=',
+        'VersionInfoCompany=',
+        'VersionInfoOriginalFileName=ClixSell_Setup.exe',
+      ]) {
+        expect(iss, contains(line));
+      }
+      expect(
+        iss,
+        isNot(contains('SignTool=')),
+        reason: 'no signing configuration without an approved certificate',
+      );
+    },
+  );
 }
