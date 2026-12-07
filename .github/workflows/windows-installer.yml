@@ -147,7 +147,8 @@ jobs:
           # unsafe input must be refused: store data inside the program folder
           powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $svc 'New-ClixSellServiceConfig.ps1') -DataDir 'C:\Program Files\ClixSell\data' -OutFile (Join-Path $env:RUNNER_TEMP 'bad.xml')
           if ($LASTEXITCODE -eq 0) { throw 'unsafe definition (data inside the program folder) was accepted' }
-          Write-Host 'service definition checks passed'
+          Write-Host 'service definition checks passed (the refusal above is the expected result)'
+          $global:LASTEXITCODE = 0   # the deliberate refusal exits 1; the step result must not depend on it
 
       - name: Build ClixSell_Setup.exe (TEST BUILD)
         shell: pwsh
