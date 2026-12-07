@@ -268,7 +268,7 @@ try {
   function Test-RuntimeProbe([string]$Runtime) {
     $r = Invoke-Capture (Join-Path $Runtime 'bin\java.exe') @('-cp', $probeDir, 'RuntimeProbe')
     if ($r.Code -ne 0) { return "runtime probe failed: $($r.Output)" }
-    $script:probeDetail = ($r.Output.Split("`n") | Where-Object { $_ -like 'OK*' }).Count
+    $script:probeDetail = @($r.Output.Split("`n") | Where-Object { $_ -like 'OK*' }).Count
     return $null
   }
 

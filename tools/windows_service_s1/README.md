@@ -24,6 +24,7 @@ the owner has approved a temporary test on that computer. It is not the producti
 | `Test-ClixSellS1TestService.ps1` | checks S1-01…S1-09 and writes `logs\S1-RESULTS.txt` |
 | `Remove-ClixSellS1TestService.ps1` | stop + unregister + verify nothing is left; `-DeleteTrialFolder` deletes the demo folder |
 | `clixsell-client.s1-test.json` | app settings: connect to `127.0.0.1:8480`, never start a server |
+| `Test-S1ScriptHelpers.ps1` | cleanup regression checks H-01…H-12 with fake inputs: **no service, no administrator** |
 
 ## Why these WinSW settings (checked in the WinSW v2.12.0 source)
 
@@ -43,3 +44,12 @@ the owner has approved a temporary test on that computer. It is not the producti
 restore tool refuses while a server runs). Duplicate servers are prevented by having one service and an
 app that never starts a server in commercial mode (`autoStart: false`). Making the lock refuse start-up is
 a backend change for a later, approved stage.
+
+## PowerShell collections (bug fixed after the owner's S1 test)
+
+The scripts run under `Set-StrictMode -Version 2.0`, and PowerShell unrolls what a function returns: 0 items
+arrive as `$null`, 1 item as the item itself. `$java.Count` therefore failed after uninstall ("The property
+'Count' cannot be found on this object"). Rule: collect with `@(...)` wherever `.Count` is read; functions
+returning lists use the unary comma (`, $list`). `test/powershell_collections_test.dart` checks every `.ps1`
+under `tools/` for this on each `flutter test`; `Test-S1ScriptHelpers.ps1` runs the cleanup logic for 0/1/2
+processes and every folder-deletion guard on Windows.

@@ -51,7 +51,33 @@ function Wait-S1Health([string]$Want = 'UP', [int]$Seconds = 120) {
 }
 
 # The java.exe process(es) running the trial's JAR (the child of the WinSW service).
+# IMPORTANT - always call it as  @(Get-S1JavaProcesses ...) : PowerShell unrolls what a function returns,
+# so 0 processes arrive as $null and 1 process as a single object; with Set-StrictMode 2.0 (inherited
+# from ClixSellRelease.Common.ps1) "$null.Count" then fails ("The property 'Count' cannot be found").
 function Get-S1JavaProcesses([string]$Jar) {
-  @(Get-CimInstance Win32_Process -Filter "Name='java.exe' OR Name='javaw.exe'" |
-    Where-Object { $_.CommandLine -and $_.CommandLine.Contains("--server.port=$($script:S1Port)") -and $_.CommandLine.Contains($Jar) })
+  Get-CimInstance Win32_Process -Filter "Name='java.exe' OR Name='javaw.exe'" |
+    Where-Object { $_.CommandLine -and $_.CommandLine.Contains("--server.port=$($script:S1Port)") -and $_.CommandLine.Contains($Jar) }
+}
+
+# What is still left after removal: a list of texts (empty = nothing left). The three probes are passed in
+# so the decision can be tested without a service (Test-S1ScriptHelpers.ps1).
+#   $ServiceProbe -> the service object or $null;  $ProcessProbe -> 0, 1 or more process objects;
+#   $PortFreeProbe -> $true when the port is free.
+function Get-S1Leftovers([scriptblock]$ServiceProbe, [scriptblock]$ProcessProbe, [scriptblock]$PortFreeProbe) {
+  $left = New-Object Collections.Generic.List[string]
+  if (& $ServiceProbe) { $left.Add("service $($script:S1ServiceId) still registered (Windows removes it after every open Services window is closed)") }
+  $java = @(& $ProcessProbe)
+  if ($java.Count -gt 0) { $left.Add("java process(es) still running: $(@($java | ForEach-Object { $_.ProcessId }) -join ', ')") }
+  if (-not (& $PortFreeProbe)) { $left.Add("port $($script:S1Port) still in use") }
+  , $left   # the unary comma keeps an EMPTY list a list for the caller
+}
+
+# Deletes a trial folder only when it is an S1 test folder (marker file) and nothing is left running.
+# Returns what happened: 'absent', 'deleted', 'kept-no-marker' or 'kept-still-running'.
+function Remove-S1TrialFolder([string]$Path, [int]$LeftoverCount) {
+  if (-not (Test-Path -LiteralPath $Path)) { return 'absent' }
+  if (-not (Test-Path -LiteralPath (Join-Path $Path $script:S1Marker))) { return 'kept-no-marker' }
+  if ($LeftoverCount -gt 0) { return 'kept-still-running' }
+  Remove-Item -LiteralPath $Path -Recurse -Force
+  return 'deleted'
 }

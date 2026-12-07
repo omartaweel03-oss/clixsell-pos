@@ -53,7 +53,7 @@ if ($svc.State -ne 'Running') {
 $count = Login-AndCount
 Check 'S1-03' ($count -gt 0) "demo login OK, $count products"
 
-$procs = Get-S1JavaProcesses $jar
+$procs = @(Get-S1JavaProcesses $jar)
 Check 'S1-04' ($procs.Count -eq 1 -and $procs[0].Name -eq 'java.exe') "processes: $(@($procs | ForEach-Object { "$($_.Name)#$($_.ProcessId)" }) -join ', ')"
 
 $beforeStart = Count-LogLines 'Commencing graceful shutdown'
@@ -61,7 +61,7 @@ $beforeDone = Count-LogLines 'Graceful shutdown complete'
 $t = Get-Date; Stop-Service -Name $S1ServiceId; $secs = [int]((Get-Date) - $t).TotalSeconds
 Start-Sleep -Seconds 2
 $graceful = (Count-LogLines 'Commencing graceful shutdown') -gt $beforeStart -and (Count-LogLines 'Graceful shutdown complete') -gt $beforeDone
-Check 'S1-05' ($graceful -and $secs -lt 45 -and (Get-S1JavaProcesses $jar).Count -eq 0) "graceful lines in server.log: $graceful, stop took $secs s"
+Check 'S1-05' ($graceful -and $secs -lt 45 -and @(Get-S1JavaProcesses $jar).Count -eq 0) "graceful lines in server.log: $graceful, stop took $secs s"
 
 $t = Get-Date; Start-Service -Name $S1ServiceId
 $up = Wait-S1Health 'UP' 180
