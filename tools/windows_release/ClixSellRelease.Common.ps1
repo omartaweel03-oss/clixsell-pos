@@ -77,9 +77,31 @@ $script:RequiredReleaseFiles = @(
   'config/README.txt'
 )
 
-# Names that must never appear in a release folder (databases, keys, local settings, backups).
+# Layout 2 (P-A2.2 S2) adds the Windows service files. Releases without "layoutVersion" are layout 1
+# (P-A2.1) and stay valid without them.
+$script:RequiredServiceFiles = @(
+  'service/ClixSellServer.exe',
+  'service/ClixSellServer.xml.template',
+  'service/ClixSellService.Common.ps1',
+  'service/New-ClixSellServiceConfig.ps1',
+  'service/winsw.lock.json',
+  'service/WinSW-LICENSE.txt'
+)
+
+# Names that must never appear in a release folder (databases, keys, local settings, backups, and a
+# filled-in service definition, which is machine-specific and written only by the installer).
 $script:ForbiddenReleasePatterns = @('*.db', '*.db-journal', '*.db-wal', '*.db-shm', '*.server-lock', '*.key', '*.pem',
-  '*.p12', '*.pfx', '*.jks', 'receipt-link.key', 'shared_preferences.json', '*.log', '.env', 'settings.xml')
+  '*.p12', '*.pfx', '*.jks', 'receipt-link.key', 'shared_preferences.json', '*.log', '.env', 'settings.xml',
+  'ClixSellServer.xml', 'clixsell-client.json', 'installation.json')
+
+# The release layout version recorded in release.json (1 when absent: P-A2.1 releases).
+function Get-ReleaseLayoutVersion([string]$Root) {
+  $file = Join-Path $Root 'release.json'
+  if (-not (Test-Path -LiteralPath $file)) { return 1 }
+  $info = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+  $prop = $info.PSObject.Properties['layoutVersion']   # StrictMode-safe: no error when it is absent
+  if ($prop) { return [int]$prop.Value } else { return 1 }
+}
 
 # Checks a staging folder: required files, nothing forbidden, every file listed in SHA256SUMS with
 # the right hash and no unlisted file. Returns a list of problems (empty = valid).
@@ -87,6 +109,25 @@ function Test-ReleaseFolder([string]$Root) {
   $problems = New-Object Collections.Generic.List[string]
   foreach ($f in $script:RequiredReleaseFiles) {
     if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { $problems.Add("missing: $f") }
+  }
+  if ((Get-ReleaseLayoutVersion $Root) -ge 2) {
+    foreach ($f in $script:RequiredServiceFiles) {
+      if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { $problems.Add("missing: $f") }
+    }
+    $exe = Join-Path $Root 'service\ClixSellServer.exe'
+    $lockFile = Join-Path $Root 'service\winsw.lock.json'
+    if ((Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $lockFile)) {
+      $lock = Get-Content -LiteralPath $lockFile -Raw | ConvertFrom-Json
+      $info = Get-Content -LiteralPath (Join-Path $Root 'release.json') -Raw | ConvertFrom-Json
+      $hash = Get-Sha256 $exe
+      if ($hash -ne $lock.sha256) { $problems.Add("service\ClixSellServer.exe is not the pinned $($lock.product) $($lock.version)") }
+      if ($hash -ne $info.service.sha256) { $problems.Add('service\ClixSellServer.exe differs from release.json') }
+      # the pin in the release must also be the pin this repository trusts (when run from the repository)
+      $repoLock = Join-Path $PSScriptRoot '..\windows_service\winsw.lock.json'
+      if ((Test-Path -LiteralPath $repoLock) -and ((Get-Content -LiteralPath $repoLock -Raw | ConvertFrom-Json).sha256 -ne $lock.sha256)) {
+        $problems.Add('service\winsw.lock.json pins a different WinSW than tools/windows_service/winsw.lock.json')
+      }
+    }
   }
   $all = Get-ChildItem -LiteralPath $Root -Recurse -File -Force
   foreach ($file in $all) {

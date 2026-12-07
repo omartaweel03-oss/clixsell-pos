@@ -22,6 +22,8 @@ void main() {
     'New-Object Collections.Generic.List', // typed list
     'Test-ReleaseFolder', // returns its List with the unary comma (checked below)
     'Get-S1Leftovers', // same
+    'Test-ClixSellServiceInputs', // same (checked below)
+    'Test-ClixSellServiceXml', // same (checked below)
   ];
 
   test('there are PowerShell scripts to check', () {
@@ -128,6 +130,31 @@ void main() {
     ).readAsStringSync();
     expect(common, contains(', \$problems'));
     expect(RegExp(r'^\s*, \$left', multiLine: true).hasMatch(s1), isTrue);
+    final svc = File(
+      'tools/windows_service/ClixSellService.Common.ps1',
+    ).readAsStringSync();
+    for (final fn in [
+      'Test-ClixSellServiceInputs',
+      'Test-ClixSellServiceXml',
+    ]) {
+      final body = RegExp(
+        'function $fn[\\s\\S]*?\\n\\}',
+      ).firstMatch(svc)!.group(0)!;
+      final returns = RegExp(
+        r'^\s*(return\s+)?, \$\w+\s*$',
+        multiLine: true,
+      ).allMatches(body).length;
+      expect(
+        returns,
+        greaterThan(0),
+        reason: '$fn must return its list with the unary comma',
+      );
+      expect(
+        RegExp(r'return \$p\b').hasMatch(body),
+        isFalse,
+        reason: '$fn returns a bare list',
+      );
+    }
   });
 
   test(

@@ -15,6 +15,7 @@
       server\clixsell-backend.jar   the backend built from the SAME commit (tests run)
       runtime\                      Java runtime made with jdeps + jlink (javaw.exe: no console)
       config\                       configuration TEMPLATES only (no passwords, no keys)
+      service\                      WinSW (pinned, hash-checked) + PRODUCTION service template + checks
 
   How the source is made exact: the commit is checked out into a fresh, separate Git worktree and
   both the Flutter app and the backend are built from there. Uncommitted changes in your working
@@ -40,6 +41,9 @@
   Also write ClixSell-Release-....zip and its .sha256 next to the folder.
 .PARAMETER KeepWorkDir
   Keep the build work folder (worktree, logs) for troubleshooting.
+.PARAMETER WinSWPath
+  Optional local copy of WinSW-x64.exe 2.12.0 (offline build). Must match the pinned SHA-256 in
+  tools/windows_service/winsw.lock.json of the commit being built.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools\windows_release\Build-ClixSellRelease.ps1 -Revision origin/feature/windows-release-pa21 -Zip
@@ -52,7 +56,10 @@ param(
   [switch]$SkipBackendTests,
   [switch]$FullRuntime,
   [switch]$Zip,
-  [switch]$KeepWorkDir
+  [switch]$KeepWorkDir,
+  # optional local copy of the pinned WinSW file (offline builds); otherwise it is downloaded from the
+  # official URL in tools/windows_service/winsw.lock.json. Either way its size and SHA-256 must match.
+  [string]$WinSWPath
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ClixSellRelease.Common.ps1')
@@ -297,10 +304,46 @@ try {
   Add-Check 'Backend started with the bundled runtime' $script:smokeDetail
 
   # ── 6. App files and configuration templates ─────────────────────────────────────────────
-  Write-Step '6/9 Copying the app and the configuration templates'
+  Write-Step '6/9 Copying the app, the configuration templates and the service files'
   Copy-Item -Path (Join-Path $release '*') -Destination (Join-Path $staging 'app') -Recurse
   Copy-Item -Path (Join-Path $PSScriptRoot 'templates\*') -Destination (Join-Path $staging 'config')
   Add-Check 'App and templates copied' "$(@(Get-ChildItem (Join-Path $staging 'app') -Recurse -File).Count) app files"
+
+  # service files: taken from the SAME commit (worktree), WinSW verified against the pinned lock
+  $svcSrc = Join-Path $src 'tools\windows_service'
+  if (-not (Test-Path (Join-Path $svcSrc 'winsw.lock.json'))) { Stop-Build "Commit $short has no tools/windows_service (made before P-A2.2 S2): build a newer commit." }
+  $lock = Get-Content -LiteralPath (Join-Path $svcSrc 'winsw.lock.json') -Raw | ConvertFrom-Json
+  $winswFile = Join-Path $work 'winsw\WinSW-x64.exe'
+  New-Item -ItemType Directory -Path (Split-Path $winswFile) -Force | Out-Null
+  if ($WinSWPath) {
+    Copy-Item -LiteralPath $WinSWPath -Destination $winswFile
+  } else {
+    Write-Host "   downloading $($lock.url)"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -Uri $lock.url -OutFile $winswFile -UseBasicParsing
+  }
+  $winswHash = Get-Sha256 $winswFile
+  $winswSize = (Get-Item -LiteralPath $winswFile).Length
+  if ($winswHash -ne $lock.sha256 -or $winswSize -ne [long]$lock.size) {
+    Stop-Build "WinSW file does not match the pinned $($lock.product) $($lock.version) (SHA-256 $winswHash, $winswSize bytes; expected $($lock.sha256), $($lock.size) bytes)."
+  }
+  $winswSig = (Get-AuthenticodeSignature -LiteralPath $winswFile).Status
+  if ($winswSig -eq 'HashMismatch') { Stop-Build 'WinSW carries a broken Authenticode signature.' }
+  $svcOut = Join-Path $staging 'service'
+  New-Item -ItemType Directory -Path $svcOut | Out-Null
+  Copy-Item -LiteralPath $winswFile -Destination (Join-Path $svcOut 'ClixSellServer.exe')
+  foreach ($f in 'ClixSellServer.xml.template', 'ClixSellService.Common.ps1', 'New-ClixSellServiceConfig.ps1', 'winsw.lock.json') {
+    Copy-Item -LiteralPath (Join-Path $svcSrc $f) -Destination (Join-Path $svcOut $f)
+  }
+  Copy-Item -LiteralPath (Join-Path $svcSrc $lock.licenseFile) -Destination (Join-Path $svcOut 'WinSW-LICENSE.txt')
+  # the staged template must produce a valid definition for both install modes, and refuse unsafe input
+  . (Join-Path $svcOut 'ClixSellService.Common.ps1')
+  $null = New-ClixSellServiceXml 'C:\Program Files\ClixSell' 'C:\ProgramData\ClixSell' '127.0.0.1' 8080
+  $null = New-ClixSellServiceXml 'C:\Program Files\ClixSell' 'C:\ProgramData\ClixSell' '0.0.0.0' 8080
+  $refused = $false
+  try { $null = New-ClixSellServiceXml 'C:\Program Files\ClixSell' 'C:\Program Files\ClixSell\data' '127.0.0.1' 8080 } catch { $refused = $true }
+  if (-not $refused) { Stop-Build 'The service checks accepted store data inside the program folder.' }
+  Add-Check 'Service files (WinSW + production template)' "$($lock.product) $($lock.version) sha256 $winswHash, Authenticode: $winswSig; template valid (127.0.0.1 and 0.0.0.0), unsafe input refused"
 
   # ── 7. Notices, version information ──────────────────────────────────────────────────────
   Write-Step '7/9 Writing notices and version information'
@@ -315,6 +358,8 @@ try {
     'third-party notices: app\data\flutter_assets\NOTICES.Z.',
     'Fonts: Roboto and Noto Sans Arabic, SIL Open Font License 1.1 (assets/fonts/*/OFL.txt in the source).',
     'Material Icons: Apache License 2.0.',
+    "Windows service wrapper (service\ClixSellServer.exe): $($lock.product) $($lock.version), MIT License - full text in",
+    'service\WinSW-LICENSE.txt. Unsigned upstream binary, pinned by SHA-256 in service\winsw.lock.json.',
     '',
     'Backend libraries (server\clixsell-backend.jar, BOOT-INF/lib), mostly Apache License 2.0 (Spring),',
     'see each library''s META-INF for its licence:'
@@ -329,6 +374,10 @@ try {
     runtime = [ordered]@{ implementor = $runtimeImplementor; version = $runtimeJavaVersion; mode = $runtimeMode; reason = $runtimeReason; modules = @($runtimeModules) }
     backendJar = [ordered]@{ file = 'server/clixsell-backend.jar'; sha256 = (Get-Sha256 (Join-Path $staging 'server\clixsell-backend.jar')); tests = $backendTests }
     app = [ordered]@{ file = 'app/ClixSellPOS.exe'; sha256 = (Get-Sha256 (Join-Path $staging 'app\ClixSellPOS.exe')) }
+    layoutVersion = 2
+    service = [ordered]@{ id = 'ClixSellServer'; account = 'NT SERVICE\ClixSellServer'; wrapper = "$($lock.product) $($lock.version)"
+      file = 'service/ClixSellServer.exe'; sha256 = $winswHash; size = $winswSize; authenticode = "$winswSig"; license = $lock.license
+      template = 'service/ClixSellServer.xml.template' }
     layout = 'P-A2.1 staging (installer will place app/server/runtime under Program Files\ClixSell\versions\<version>; store data stays in ProgramData)'
   }
   Write-Utf8NoBom (Join-Path $staging 'release.json') ($releaseInfo | ConvertTo-Json -Depth 6)
@@ -336,6 +385,7 @@ try {
     "product=ClixSell POS", "version=$version", "build=$buildNumber", "channel=$channel",
     "commit=$commit", "describe=$describe", "schema=V$schema",
     "runtime=$runtimeImplementor $runtimeJavaVersion ($runtimeMode)", "flutter=$flutterVersion",
+    "service=ClixSellServer ($($lock.product) $($lock.version), NT SERVICE\ClixSellServer)", "layout=2",
     "built_utc=$($releaseInfo.builtAtUtc)"
   ) -join "`r`n"
   Write-Utf8NoBom (Join-Path $staging 'VERSION') ($versionText + "`r`n")

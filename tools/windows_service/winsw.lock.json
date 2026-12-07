@@ -1,0 +1,13 @@
+{
+  "product": "WinSW",
+  "version": "2.12.0",
+  "asset": "WinSW-x64.exe",
+  "url": "https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe",
+  "sha256": "05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da",
+  "size": 18243033,
+  "license": "MIT",
+  "licenseFile": "licenses/WinSW-LICENSE.txt",
+  "source": "https://github.com/winsw/winsw/tree/v2.12.0",
+  "authenticode": "unsigned",
+  "notes": "Hash taken on 2026-12-07 from the official release URL above. The file carries NO Authenticode signature (empty PE certificate table), so the hash proves the exact bytes, not the publisher. ClixSell's own code signing (later phase) must cover the shipped copy."
+}

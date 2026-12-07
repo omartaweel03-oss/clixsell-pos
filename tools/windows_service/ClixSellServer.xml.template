@@ -1,0 +1,49 @@
+<!--
+  ClixSell POS - PRODUCTION Windows service definition (WinSW 2.12.0), P-A2.2 S2.
+  A TEMPLATE: the future installer fills the double-brace placeholders with New-ClixSellServiceXml
+  (ClixSellService.Common.ps1), which also validates the result. Nothing installs it in S2.
+  Placeholders: APP_DIR (e.g. C:\Program Files\ClixSell), DATA_DIR (e.g. C:\ProgramData\ClixSell),
+  BIND_ADDRESS (127.0.0.1 = this computer only, 0.0.0.0 = store network + installer firewall rule), PORT.
+  Every setting was checked against the WinSW v2.12.0 source and Spring Boot 4.1.2:
+   - java.exe with hidewindow: WinSW stops with Ctrl+C through the console (javaw.exe would be killed).
+   - stoptimeout 45 sec > Spring Boot's 30 s graceful shutdown phase (server.shutdown=graceful default).
+   - onfailure: bounded restarts within resetfailure; the last action "none" repeats, so a server that
+     keeps crashing stops instead of looping.
+   - production profile and explicit flags OVERRIDE any machine-wide SPRING_PROFILES_ACTIVE or
+     CLIXSELL_DB_CREATE (command-line arguments win over environment variables in Spring Boot).
+-->
+<service>
+  <id>ClixSellServer</id>
+  <name>ClixSell Store Server</name>
+  <description>ClixSell POS store server. Programs: {{APP_DIR}}. Store data: {{DATA_DIR}}.</description>
+
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+
+  <!-- least privilege: a Windows virtual service account, never LocalSystem, no password -->
+  <serviceaccount>
+    <domain>NT SERVICE</domain>
+    <user>ClixSellServer</user>
+  </serviceaccount>
+
+  <executable>{{APP_DIR}}\current\runtime\bin\java.exe</executable>
+  <arguments>-jar "{{APP_DIR}}\current\server\clixsell-backend.jar" --server.port={{PORT}} --server.address={{BIND_ADDRESS}} --spring.profiles.active=production --clixsell.demo-data=false --clixsell.db.create-if-missing=false --clixsell.system-admin.allow-demo-password=false "--clixsell.backup.dir={{DATA_DIR}}\backups" "--logging.file.name={{DATA_DIR}}\logs\server.log" --logging.logback.rollingpolicy.max-file-size=10MB --logging.logback.rollingpolicy.max-history=30 --logging.logback.rollingpolicy.total-size-cap=500MB</arguments>
+  <workingdirectory>{{DATA_DIR}}\data</workingdirectory>
+  <hidewindow>true</hidewindow>
+
+  <env name="CLIXSELL_DB_PATH" value="{{DATA_DIR}}\data\clixsell.db"/>
+  <env name="CLIXSELL_RECEIPT_KEY_FILE" value="{{DATA_DIR}}\keys\receipt-link.key"/>
+
+  <stoptimeout>45 sec</stoptimeout>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="2 min"/>
+  <onfailure action="none"/>
+  <resetfailure>1 hour</resetfailure>
+
+  <logpath>{{DATA_DIR}}\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+</service>

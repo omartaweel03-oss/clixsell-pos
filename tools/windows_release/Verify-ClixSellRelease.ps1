@@ -36,4 +36,9 @@ if ($problems.Count) {
 Write-Ok "layout, forbidden files and every SHA-256 checked"
 Write-Ok "ClixSell POS $($info.version)+$($info.build) [$($info.channel)] commit $($info.sourceCommit) schema $($info.schemaLatest)"
 Write-Ok "runtime: $($info.runtime.implementor) $($info.runtime.version) ($($info.runtime.mode), $(@($info.runtime.modules).Count) modules)"
+if ((Get-ReleaseLayoutVersion $Path) -ge 2) {
+  Write-Ok "service: $($info.service.id) ($($info.service.wrapper), account $($info.service.account)), wrapper SHA-256 $($info.service.sha256), Authenticode: $($info.service.authenticode)"
+} else {
+  Write-Ok 'layout 1 (P-A2.1): no service files (valid for that layout)'
+}
 Write-Host "`nVALID" -ForegroundColor Green
