@@ -1,0 +1,363 @@
+; ClixSell POS - Windows installer (Inno Setup 6.3 or newer), P-A2.3. *** TEST BUILD ***
+; Built ONLY by Build-ClixSellInstaller.ps1, which verifies a layout-2 release folder first and passes the
+; values below with /D. No developer-specific path is written here.
+;
+; Program files:  {autopf}\ClixSell\versions\<VerDir>\...   + "current" junction + service\ (made by the helper)
+; Store data:     {commonappdata}\ClixSell\...               (C:\ProgramData\ClixSell) - NEVER deleted by setup
+;                                                             or uninstall; existing files are never overwritten
+; No firewall rule, no LocalSystem service, no demo settings, no passwords in this script or its logs.
+
+#ifndef ReleaseDir
+  #error ReleaseDir is not defined: build with tools\windows_installer\Build-ClixSellInstaller.ps1
+#endif
+#ifndef AppVersion
+  #error AppVersion is not defined
+#endif
+#ifndef AppBuild
+  #error AppBuild is not defined
+#endif
+#ifndef ShortCommit
+  #error ShortCommit is not defined
+#endif
+#ifndef SchemaNumber
+  #error SchemaNumber is not defined
+#endif
+#ifndef VerDir
+  #error VerDir is not defined
+#endif
+
+[Setup]
+; Fixed identity: upgrades find the existing installation through it. Never change it.
+AppId={{8E3B6C2A-5F41-4C7B-9D2E-7A1C0B4F9E61}
+AppName=ClixSell POS
+AppVersion={#AppVersion}
+AppVerName=ClixSell POS {#AppVersion} (TEST BUILD {#ShortCommit})
+AppPublisher=ClixSell
+VersionInfoVersion={#AppVersion}.{#AppBuild}
+VersionInfoDescription=ClixSell POS Setup - TEST BUILD (not for production use)
+VersionInfoProductName=ClixSell POS (TEST BUILD)
+DefaultDirName={autopf}\ClixSell
+DisableDirPage=yes
+DefaultGroupName=ClixSell POS
+DisableProgramGroupPage=yes
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+; Windows 10 version 1809 or newer (Windows 11 included)
+MinVersion=10.0.17763
+OutputBaseFilename=ClixSell_Setup
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+UninstallDisplayName=ClixSell POS (TEST BUILD)
+UninstallDisplayIcon={app}\versions\{#VerDir}\app\ClixSellPOS.exe
+SetupLogging=yes
+CloseApplications=yes
+RestartApplications=no
+
+[Messages]
+WelcomeLabel2=This installs ClixSell POS {#AppVersion} (build {#AppBuild}, source {#ShortCommit}).%n%nTHIS IS A TEST BUILD. It is not signed and not approved for use in a real store yet.%n%nStore data in C:\ProgramData\ClixSell is never deleted by setup or uninstall.
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a ClixSell POS shortcut on the desktop"; GroupDescription: "Shortcuts:"
+
+[Files]
+; app: every mode
+Source: "{#ReleaseDir}\app\*"; DestDir: "{app}\versions\{#VerDir}\app"; Flags: recursesubdirs createallsubdirs ignoreversion
+; server, Java runtime and service files: store server only
+Source: "{#ReleaseDir}\server\*"; DestDir: "{app}\versions\{#VerDir}\server"; Flags: recursesubdirs createallsubdirs ignoreversion; Check: IsServerMode
+Source: "{#ReleaseDir}\runtime\*"; DestDir: "{app}\versions\{#VerDir}\runtime"; Flags: recursesubdirs createallsubdirs ignoreversion; Check: IsServerMode
+Source: "{#ReleaseDir}\service\*"; DestDir: "{app}\versions\{#VerDir}\service"; Flags: recursesubdirs createallsubdirs ignoreversion; Check: IsServerMode
+; release information (traceability)
+Source: "{#ReleaseDir}\VERSION"; DestDir: "{app}\versions\{#VerDir}"; Flags: ignoreversion
+Source: "{#ReleaseDir}\release.json"; DestDir: "{app}\versions\{#VerDir}"; Flags: ignoreversion
+Source: "{#ReleaseDir}\SHA256SUMS"; DestDir: "{app}\versions\{#VerDir}"; Flags: ignoreversion
+Source: "{#ReleaseDir}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}\versions\{#VerDir}"; Flags: ignoreversion
+; the setup helper (also used by uninstall)
+Source: "ClixSellSetupHelper.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
+
+[Icons]
+; through "current": shortcuts keep working when a later version becomes current
+Name: "{autoprograms}\ClixSell POS"; Filename: "{app}\current\app\ClixSellPOS.exe"; WorkingDir: "{app}\current\app"; IconFilename: "{app}\versions\{#VerDir}\app\ClixSellPOS.exe"
+Name: "{autodesktop}\ClixSell POS"; Filename: "{app}\current\app\ClixSellPOS.exe"; WorkingDir: "{app}\current\app"; IconFilename: "{app}\versions\{#VerDir}\app\ClixSellPOS.exe"; Tasks: desktopicon
+
+[UninstallRun]
+; stops and unregisters OUR service and removes the "current" link; never touches ProgramData
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\installer\ClixSellSetupHelper.ps1"" -Action Uninstall -AppDir ""{app}"""; Flags: runhidden waituntilterminated; RunOnceId: "ClixSellUninstallService"
+
+[UninstallDelete]
+; only files the helper created inside the PROGRAM folder; nothing under {commonappdata}
+Type: files; Name: "{app}\service\ClixSellServer.xml"
+Type: files; Name: "{app}\service\ClixSellServer.exe"
+Type: dirifempty; Name: "{app}\service"
+Type: dirifempty; Name: "{app}\installer"
+Type: dirifempty; Name: "{app}\versions"
+Type: dirifempty; Name: "{app}"
+
+[Code]
+const
+  RegKey = 'Software\ClixSell';
+  ServiceKey = 'SYSTEM\CurrentControlSet\Services\ClixSellServer';
+
+var
+  ModePage: TInputOptionWizardPage;
+  NetworkPage: TInputOptionWizardPage;
+  PasswordPage: TInputQueryWizardPage;
+  CashierPage: TInputQueryWizardPage;
+  ExistingMode: String;
+  ExistingBind: String;
+  InstallFailed: Boolean;
+
+function DataDir(): String;
+begin
+  Result := ExpandConstant('{commonappdata}\ClixSell');
+end;
+
+function DatabaseExists(): Boolean;
+begin
+  Result := FileExists(DataDir() + '\data\clixsell.db');
+end;
+
+function ClientConfigExists(): Boolean;
+begin
+  Result := FileExists(DataDir() + '\config\clixsell-client.json');
+end;
+
+function IsServerMode(): Boolean;
+begin
+  if ExistingMode = 'server' then
+    Result := True
+  else if ExistingMode = 'cashier' then
+    Result := False
+  else
+    Result := ModePage.SelectedValueIndex = 0;
+end;
+
+function IsCashierMode(): Boolean;
+begin
+  Result := not IsServerMode();
+end;
+
+function InitializeSetup(): Boolean;
+var
+  ImagePath, Expected: String;
+  OldBuild, OldSchema: Cardinal;
+begin
+  Result := True;
+  if not RegQueryStringValue(HKLM, RegKey, 'InstallMode', ExistingMode) then ExistingMode := '';
+  if not RegQueryStringValue(HKLM, RegKey, 'BindAddress', ExistingBind) then ExistingBind := '127.0.0.1';
+  { a ClixSellServer service that is not ours: never install a second store server next to it }
+  if RegQueryStringValue(HKLM, ServiceKey, 'ImagePath', ImagePath) then
+  begin
+    Expected := Lowercase(ExpandConstant('{autopf}\ClixSell\service\ClixSellServer.exe'));
+    if Pos(Expected, Lowercase(ImagePath)) = 0 then
+    begin
+      MsgBox('A Windows service named ClixSellServer already exists and does not belong to this ClixSell installation:' + #13#10 + ImagePath + #13#10#13#10 +
+        'Setup stops so that no second store server is installed.', mbCriticalError, MB_OK);
+      Result := False;
+      exit;
+    end;
+  end;
+  { never install an older build or schema over a newer one (a migrated database must not meet older programs) }
+  if RegQueryDWordValue(HKLM, RegKey, 'Build', OldBuild) and (OldBuild > {#AppBuild}) then
+  begin
+    MsgBox('A newer ClixSell build (' + IntToStr(OldBuild) + ') is installed. Setup does not install older versions.', mbCriticalError, MB_OK);
+    Result := False;
+    exit;
+  end;
+  if RegQueryDWordValue(HKLM, RegKey, 'Schema', OldSchema) and (OldSchema > {#SchemaNumber}) then
+  begin
+    MsgBox('The installed ClixSell uses a newer database version (V' + IntToStr(OldSchema) + '). Setup does not install older versions.', mbCriticalError, MB_OK);
+    Result := False;
+    exit;
+  end;
+end;
+
+procedure InitializeWizard();
+begin
+  ModePage := CreateInputOptionPage(wpWelcome, 'Installation type', 'Which computer is this?',
+    'Choose one. Every store has exactly one store server; all other computers are cashier computers.', True, False);
+  ModePage.Add('Store server - the store''s main computer (local server, store data and the ClixSell app)');
+  ModePage.Add('Cashier computer - the ClixSell app only; it connects to the store''s main computer');
+  ModePage.SelectedValueIndex := 0;
+
+  NetworkPage := CreateInputOptionPage(ModePage.ID, 'Store network', 'Will cashier computers connect to this computer?',
+    'Leave this unticked if ClixSell is used only on this computer. When ticked, the server also listens on the store ' +
+    'network; Windows Firewall still blocks other computers until you add the rule shown at the end of setup (private networks only). ' +
+    'The server is never opened to the internet.', False, False);
+  NetworkPage.Add('Yes, cashier computers on this store network will connect to this computer');
+  NetworkPage.Values[0] := False;
+
+  PasswordPage := CreateInputQueryPage(NetworkPage.ID, 'System administrator', 'Choose the password of the "sysadmin" account',
+    'This creates the store database and its first administrator. 8 to 72 characters (letters, digits and symbols, no spaces). ' +
+    'Keep it safe: it is not stored anywhere by setup.');
+  PasswordPage.Add('Password:', True);
+  PasswordPage.Add('Repeat the password:', True);
+
+  CashierPage := CreateInputQueryPage(ModePage.ID, 'Store server', 'Where is the store''s main computer?',
+    'Enter the network address of the computer where "Store server" was installed (for example 192.168.1.20). ' +
+    'Ask the store administrator if you do not know it.');
+  CashierPage.Add('Address:', False);
+  CashierPage.Add('Port:', False);
+  CashierPage.Values[1] := '8080';
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if (PageID = ModePage.ID) and (ExistingMode <> '') then Result := True;
+  if (PageID = NetworkPage.ID) and ((not IsServerMode()) or (ExistingMode <> '')) then Result := True;
+  if (PageID = PasswordPage.ID) and ((not IsServerMode()) or DatabaseExists()) then Result := True;
+  if (PageID = CashierPage.ID) and ((not IsCashierMode()) or ClientConfigExists()) then Result := True;
+end;
+
+function IsDemoPassword(P: String): Boolean;
+var
+  L: String;
+begin
+  L := Lowercase(P);
+  Result := (L = 'admin12345') or (L = 'admin-pass-1') or (L = 'admin-pass-2') or (L = 'cashier-pass-1');
+end;
+
+function IsPrintableAscii(S: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  for I := 1 to Length(S) do
+    if (Ord(S[I]) < 33) or (Ord(S[I]) > 126) then Result := False;
+end;
+
+function IsHostName(S: String): Boolean;
+var
+  I: Integer;
+  C: Char;
+begin
+  Result := (Length(S) > 0) and (Length(S) <= 253);
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if not (((C >= 'a') and (C <= 'z')) or ((C >= 'A') and (C <= 'Z')) or ((C >= '0') and (C <= '9')) or (C = '.') or (C = '-')) then
+      Result := False;
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  P: String;
+  PortNumber: Integer;
+begin
+  Result := True;
+  if CurPageID = PasswordPage.ID then
+  begin
+    P := PasswordPage.Values[0];
+    if (Length(P) < 8) or (Length(P) > 72) then
+    begin
+      MsgBox('The password must be 8 to 72 characters long.', mbError, MB_OK); Result := False;
+    end
+    else if not IsPrintableAscii(P) then
+    begin
+      MsgBox('Use letters, digits and symbols only (no spaces or non-Latin characters).', mbError, MB_OK); Result := False;
+    end
+    else if P <> PasswordPage.Values[1] then
+    begin
+      MsgBox('The two passwords are not the same.', mbError, MB_OK); Result := False;
+    end
+    else if IsDemoPassword(P) then
+    begin
+      MsgBox('This is a publicly known demo password. Choose your own.', mbError, MB_OK); Result := False;
+    end;
+  end;
+  if CurPageID = CashierPage.ID then
+  begin
+    PortNumber := StrToIntDef(CashierPage.Values[1], 0);
+    if not IsHostName(CashierPage.Values[0]) then
+    begin
+      MsgBox('Enter the address as numbers and dots (for example 192.168.1.20) or a computer name, without http://.', mbError, MB_OK); Result := False;
+    end
+    else if (PortNumber < 1) or (PortNumber > 65535) then
+    begin
+      MsgBox('The port must be a number from 1 to 65535 (normally 8080).', mbError, MB_OK); Result := False;
+    end;
+  end;
+end;
+
+function BindAddress(): String;
+begin
+  if ExistingMode = 'server' then
+    Result := ExistingBind
+  else if NetworkPage.Values[0] then
+    Result := '0.0.0.0'
+  else
+    Result := '127.0.0.1';
+end;
+
+function RunHelper(Params: String): Integer;
+var
+  Code: Integer;
+begin
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\installer\ClixSellSetupHelper.ps1') + '" ' + Params,
+      '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Code := -1;
+  Result := Code;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Params, SecretFile: String;
+  Code: Integer;
+begin
+  if CurStep <> ssPostInstall then exit;
+  Params := '-AppDir "' + ExpandConstant('{app}') + '" -VersionDir "{#VerDir}"';
+  if IsServerMode() then
+  begin
+    Params := '-Action InstallServer ' + Params + ' -BindAddress ' + BindAddress();
+    if not DatabaseExists() then
+    begin
+      { one-time hand-off of the password to the helper: a file in setup's private temporary folder, read and
+        deleted by the helper before the server starts; the password is never on a command line or in a log }
+      SecretFile := ExpandConstant('{tmp}\clixsell-first-admin.txt');
+      SaveStringToFile(SecretFile, PasswordPage.Values[0], False);
+      Params := Params + ' -PasswordFile "' + SecretFile + '"';
+    end;
+  end
+  else
+  begin
+    Params := '-Action InstallCashier ' + Params;
+    if not ClientConfigExists() then
+      Params := Params + ' -ServerHost "' + CashierPage.Values[0] + '" -ServerPort ' + IntToStr(StrToIntDef(CashierPage.Values[1], 8080));
+  end;
+  WizardForm.StatusLabel.Caption := 'Configuring ClixSell (this can take a few minutes)...';
+  Code := RunHelper(Params);
+  if FileExists(ExpandConstant('{tmp}\clixsell-first-admin.txt')) then DeleteFile(ExpandConstant('{tmp}\clixsell-first-admin.txt'));
+  if Code <> 0 then
+  begin
+    InstallFailed := True;
+    MsgBox('ClixSell could not finish setting up this computer (code ' + IntToStr(Code) + ').' + #13#10 +
+      'Store data was not deleted. Details: ' + DataDir() + '\logs\setup-latest.log' + #13#10 +
+      'Fix the reported problem and run setup again.', mbCriticalError, MB_OK);
+    exit;
+  end;
+  if IsServerMode() then RegWriteStringValue(HKLM, RegKey, 'InstallMode', 'server') else RegWriteStringValue(HKLM, RegKey, 'InstallMode', 'cashier');
+  RegWriteStringValue(HKLM, RegKey, 'BindAddress', BindAddress());
+  RegWriteStringValue(HKLM, RegKey, 'Version', '{#AppVersion}');
+  RegWriteStringValue(HKLM, RegKey, 'VersionDir', '{#VerDir}');
+  RegWriteDWordValue(HKLM, RegKey, 'Build', {#AppBuild});
+  RegWriteDWordValue(HKLM, RegKey, 'Schema', {#SchemaNumber});
+  if IsServerMode() and (BindAddress() = '0.0.0.0') and (ExistingMode = '') then
+    MsgBox('Cashier computers can connect only after you allow ClixSell through Windows Firewall on PRIVATE networks.' + #13#10 +
+      'Setup did not change the firewall. When you are ready, run in PowerShell as administrator:' + #13#10#13#10 +
+      'New-NetFirewallRule -DisplayName "ClixSell Store Server" -Direction Inbound -Protocol TCP -LocalPort 8080 -Profile Private -RemoteAddress LocalSubnet -Action Allow',
+      mbInformation, MB_OK);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    RegDeleteKeyIncludingSubkeys(HKLM, RegKey);
+    MsgBox('ClixSell programs were removed. Store data was kept in ' + ExpandConstant('{commonappdata}\ClixSell') +
+      ' (database, keys, backups, settings).', mbInformation, MB_OK);
+  end;
+end;
