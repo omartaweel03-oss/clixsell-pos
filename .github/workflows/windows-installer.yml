@@ -87,18 +87,30 @@ jobs:
       - name: Inno Setup (must be 6.3 or newer)
         shell: pwsh
         run: |
+          # registry DisplayVersion first (ISCC.exe's file version can read 0.0.0.0), then a full-version banner
+          function Get-InnoVersion([string]$Iscc) {
+            if (-not (Test-Path $Iscc)) { return $null }
+            foreach ($key in 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+                             'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1') {
+              $v = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).DisplayVersion
+              if ("$v" -match '^(\d+\.\d+(\.\d+)?)') { return [version]$Matches[1] }
+            }
+            $banner = (& $Iscc '/?' 2>&1 | Out-String)
+            if ($banner -match 'Inno Setup (\d+\.\d+\.\d+)') { return [version]$Matches[1] }
+            return $null
+          }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          $have = if (Test-Path $iscc) { (Get-Item $iscc).VersionInfo.ProductVersion } else { 'not installed' }
-          Write-Host "Inno Setup on the runner image: $have"
-          $ok = (Test-Path $iscc) -and ([version]($have -replace '[^0-9.].*$', '') -ge [version]$env:MIN_INNO_SETUP)
-          if (-not $ok) {
+          $have = Get-InnoVersion $iscc
+          Write-Host "Inno Setup on the runner image: $(if ($have) { $have } else { 'not found' })"
+          if (-not $have -or $have -lt [version]$env:MIN_INNO_SETUP) {
             Write-Host 'Installing Inno Setup with Chocolatey (package checksum verified by Chocolatey)'
-            choco install innosetup -y --no-progress
+            choco upgrade innosetup -y --no-progress
             if ($LASTEXITCODE -ne 0) { throw 'Inno Setup could not be installed' }
-            $have = (Get-Item $iscc).VersionInfo.ProductVersion
-            if ([version]($have -replace '[^0-9.].*$', '') -lt [version]$env:MIN_INNO_SETUP) { throw "Inno Setup $have is older than $env:MIN_INNO_SETUP" }
+            $have = Get-InnoVersion $iscc
+            if (-not $have -or $have -lt [version]$env:MIN_INNO_SETUP) { throw "Inno Setup $have is older than $env:MIN_INNO_SETUP" }
           }
           Write-Host "Using Inno Setup $have"
+          $global:LASTEXITCODE = 0   # ISCC /? exits non-zero by design; the step result must not depend on it
 
       - name: Build the release from this exact commit (backend tests, Windows app, Java runtime, WinSW verified)
         shell: pwsh

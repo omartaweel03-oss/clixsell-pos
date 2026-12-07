@@ -41,8 +41,25 @@ if (-not $IsccPath) {
   }
 }
 if (-not $IsccPath -or -not (Test-Path -LiteralPath $IsccPath)) { Stop-Build 'ISCC.exe not found. Install Inno Setup 6 (https://jrsoftware.org/isinfo.php) or pass -IsccPath.' }
-$isccVersion = (Get-Item -LiteralPath $IsccPath).VersionInfo.ProductVersion
-if (-not $isccVersion -or [version]($isccVersion -replace '[^0-9.].*$', '') -lt [version]'6.3') { Stop-Build "Inno Setup $isccVersion is too old: 6.3 or newer is needed (x64compatible)." }
+# The Inno Setup version, from the most reliable source available. ISCC.exe's own file version can read 0.0.0.0
+# (seen on GitHub's windows-2022 image with Inno Setup 6.7.1), so it is used only as a last resort.
+function Get-InnoSetupVersion([string]$Iscc) {
+  foreach ($key in 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+                   'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1') {
+    $item = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue   # $null when the key is absent
+    if (-not $item) { continue }
+    $v = $item.PSObject.Properties['DisplayVersion']                           # StrictMode-safe
+    if ($v -and "$($v.Value)" -match '^(\d+\.\d+(\.\d+)?)') { return $Matches[1] }
+  }
+  $banner = (Invoke-Capture $Iscc @('/?')).Output
+  if ($banner -match 'Inno Setup (\d+\.\d+\.\d+)') { return $Matches[1] }
+  $file = "$((Get-Item -LiteralPath $Iscc).VersionInfo.ProductVersion)" -replace '[^0-9.].*$', ''
+  if ($file -and $file -ne '0.0.0.0') { return $file }
+  return ''
+}
+$isccVersion = Get-InnoSetupVersion $IsccPath
+if (-not $isccVersion) { Stop-Build "Could not determine the Inno Setup version of $IsccPath." }
+if ([version]$isccVersion -lt [version]'6.3') { Stop-Build "Inno Setup $isccVersion is too old: 6.3 or newer is needed (x64compatible)." }
 Write-Ok "ISCC $isccVersion"
 
 $installerCommit = (Invoke-Capture 'git' @('-C', $repo, 'rev-parse', 'HEAD')).Output
