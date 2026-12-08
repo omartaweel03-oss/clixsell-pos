@@ -101,7 +101,7 @@ function New-ClixSellUpdaterXml([string]$AppDir, [string]$DataDir) {
   if ($inputProblems.Count -gt 0) { throw "Updater service settings refused:`n  $($inputProblems -join "`n  ")" }
   $xml = Get-Content -LiteralPath $script:UpdaterTemplate -Raw
   $xml = $xml.Replace('{{APP_DIR}}', [Security.SecurityElement]::Escape($AppDir)).Replace('{{DATA_DIR}}', [Security.SecurityElement]::Escape($DataDir))
-  $problems = @(Test-ClixSellUpdaterXml $xml $AppDir $DataDir)
+  $problems = Test-ClixSellUpdaterXml $xml $AppDir $DataDir
   if ($problems.Count -gt 0) { throw "The updater service definition failed its checks:`n  $($problems -join "`n  ")" }
   $xml
 }

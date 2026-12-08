@@ -24,6 +24,7 @@ void main() {
     'Get-S1Leftovers', // same
     'Test-ClixSellServiceInputs', // same (checked below)
     'Test-ClixSellServiceXml', // same (checked below)
+    'Test-ClixSellUpdaterXml', // same (checked below)
   ];
 
   test('there are PowerShell scripts to check', () {
@@ -136,6 +137,7 @@ void main() {
     for (final fn in [
       'Test-ClixSellServiceInputs',
       'Test-ClixSellServiceXml',
+      'Test-ClixSellUpdaterXml',
     ]) {
       final body = RegExp(
         'function $fn[\\s\\S]*?\\n\\}',
@@ -187,6 +189,24 @@ void main() {
         greaterThan(remove.indexOf("} else { Write-Ok \"no service named")),
       );
       expect(remove, isNot(contains('\$java.Count')));
+    },
+  );
+
+  test(
+    'a list returned with the unary comma is never wrapped in @() (an empty list would count as 1)',
+    () {
+      for (final f in scripts) {
+        final text = f.readAsStringSync();
+        for (final fn in safeStarts.where(
+          (s) => !s.startsWith('@(') && !s.startsWith('New-Object'),
+        )) {
+          expect(
+            text.contains('@($fn'),
+            isFalse,
+            reason: '${f.path} wraps $fn in @()',
+          );
+        }
+      }
     },
   );
 }
