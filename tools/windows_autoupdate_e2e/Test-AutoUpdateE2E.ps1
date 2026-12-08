@@ -319,7 +319,7 @@ try {
     Check ($g.StatusCode -eq 200) 'update gate opens again'
     Start-Sleep -Seconds 20
 
-    # 4. success A -> B
+    # 4. success A -> B  (backups\update-<from>-to-<to>-<time>\clixsell.db + BACKUP.json)
     $dbBefore = Sha (Join-Path $DataDir 'data\clixsell.db')
     $r = Invoke-ServiceCheck
     Must ($r -match 'INSTALLED') "update A -> B INSTALLED ($r)"
@@ -337,7 +337,7 @@ try {
     Check ("$($sh.shift.status)" -eq 'CLOSED') "cash shift history preserved (status $($sh.shift.status))"
     $same = $true; foreach ($k in $keyHashes.Keys) { if ((Sha (Join-Path $DataDir "keys\$k")) -ne $keyHashes[$k]) { $same = $false } }
     Check $same 'encryption keys unchanged'
-    $bk = @(Get-ChildItem (Join-Path $DataDir 'backups') -Recurse -File | Where-Object { $_.Name -like "*$($B.VerDir)*" -and $_.Name -like '*.db' })
+    $bk = @(Get-ChildItem (Join-Path $DataDir 'backups') -Recurse -File | Where-Object { $_.Directory.Name -like "update-*-to-$($B.VerDir)-*" -and $_.Name -eq 'clixsell.db' })
     $hdr = if ($bk.Count) { [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($bk[0].FullName), 0, 15) } else { '' }
     Check ($bk.Count -ge 1 -and $hdr -eq 'SQLite format 3') "verified database backup made before switching ($(if ($bk.Count) { $bk[0].Name }))"
     Check ($bk.Count -ge 1 -and (Sha $bk[0].FullName) -eq $dbBefore) 'backup is byte-identical to the database before the update'
@@ -382,7 +382,7 @@ try {
     Check ($r -match 'FAILED_NEEDS_ATTENTION') "broken schema-raising release: FAILED_NEEDS_ATTENTION ($r)"
     Check ((Get-Service ClixSellServer).Status -eq 'Stopped') 'store server left STOPPED (a possibly migrated database never meets the older version)'
     Check ([int](Get-Reg 'Schema') -eq $SchemaA + 1) "registry Schema raised to V$($SchemaA + 1) before the switch (setup now refuses older releases)"
-    $bk = @(Get-ChildItem (Join-Path $DataDir 'backups') -Recurse -File | Where-Object { $_.Name -like "*$($E.VerDir)*" -and $_.Name -like '*.db' })
+    $bk = @(Get-ChildItem (Join-Path $DataDir 'backups') -Recurse -File | Where-Object { $_.Directory.Name -like "update-*-to-$($E.VerDir)-*" -and $_.Name -eq 'clixsell.db' })
     Check ($bk.Count -ge 1) "database backup for manual restore exists ($(if ($bk.Count) { $bk[0].Name }))"
     $r = Invoke-ServiceCheck
     Check ($r -match 'FAILED_NEEDS_ATTENTION') "automatic updates stay off until a person acts ($r)"
