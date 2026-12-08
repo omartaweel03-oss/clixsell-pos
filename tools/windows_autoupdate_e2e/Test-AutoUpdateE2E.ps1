@@ -211,7 +211,10 @@ function Test-LeastPrivilege([bool]$ServerMode) {
   if ($ServerMode) {
     $sd = (& sc.exe sdshow ClixSellServer) -join ''
     $sid = (New-Object Security.Principal.NTAccount('NT SERVICE\ClixSellUpdater')).Translate([Security.Principal.SecurityIdentifier]).Value
-    Check ($sd -match [regex]::Escape("(A;;RPWPLCLORC;;;$sid)")) 'updater may only start/stop/query ClixSellServer (no change/delete of the service)'
+    # Windows stores the rights in its own order (e.g. LCRPWPLORC): compare the set of two-letter rights
+    $aces = @([regex]::Matches($sd, "\(A;;([A-Z]+);;;$([regex]::Escape($sid))\)") | ForEach-Object { $_.Groups[1].Value })
+    $rights = @($aces | ForEach-Object { [regex]::Matches($_, '..') | ForEach-Object { $_.Value } } | Sort-Object -Unique)
+    Check ($aces.Count -eq 1 -and (($rights -join ',') -eq 'LC,LO,RC,RP,WP')) "updater may only start/stop/query ClixSellServer (no change/delete of the service) ($($aces -join ' '))"
     $s = Get-CimInstance Win32_Service -Filter "Name='ClixSellServer'"
     Check ($s.StartName -eq 'NT SERVICE\ClixSellServer') "store server still runs as NT SERVICE\ClixSellServer"
   }
@@ -263,6 +266,10 @@ try {
     $prod = Invoke-RestMethod -Method Post "$Api/products" -Headers $AH -ContentType 'application/json' -Body '{"name":"E2E Water","barcode":"4006381333931","category":"beverages","sellingPrice":2.5,"quantity":40,"minStock":1,"supplierName":"E2E Supplier"}'
     $drawer = Invoke-RestMethod -Method Post "$Api/drawers" -Headers $AH -ContentType 'application/json' -Body '{"name":"E2E Till"}'
     $shift = Invoke-RestMethod -Method Post "$Api/shifts" -Headers $AH -ContentType 'application/json' -Body "{`"drawerId`":$($drawer.drawerId),`"openingCash`":100}"
+    # one sale and its receipt link: the receipt-link key in keys\ is created on first use and must survive updates
+    $sale = Invoke-RestMethod -Method Post "$Api/sales" -Headers $AH -ContentType 'application/json' -Body "{`"items`":[{`"productId`":$($prod.productId),`"quantity`":1}],`"paymentMethod`":`"CASH`"}"
+    $link = Invoke-RestMethod "$Api/sales/$($sale.saleId)/receipt-link" -Headers $AH
+    Check ("$($link.path)" -like '/r/*') "receipt link created for sale $($sale.saleId) (invoice $($sale.invoiceNumber))"
     Pass "test data created: store $($store.storeId), product $($prod.productId), shift $($shift.shiftId) OPEN"
     $keyHashes = @{}; Get-ChildItem (Join-Path $DataDir 'keys') -File | ForEach-Object { $keyHashes[$_.Name] = Sha $_.FullName }
     Check (@($keyHashes.Keys).Count -ge 1) "encryption keys present ($($keyHashes.Keys -join ', '))"
@@ -279,7 +286,7 @@ try {
     Check ((Get-CurrentDir) -eq $DirA -and (Get-Health) -eq 'UP') 'deferred: still on A, server running (sales not interrupted)'
     $w = Invoke-WebRequest -Method Post "$Api/products" -Headers $AH -ContentType 'application/json' -Body '{"name":"E2E Juice","barcode":"4006381333948","category":"beverages","sellingPrice":3,"quantity":5,"minStock":1,"supplierName":"E2E Supplier"}' -SkipHttpErrorCheck
     Check ($w.StatusCode -eq 201) "a refused update leaves the write gate open (new product: HTTP $($w.StatusCode))"
-    Invoke-RestMethod -Method Post "$Api/shifts/$($shift.shiftId)/close" -Headers $AH -ContentType 'application/json' -Body '{"countedCash":100}' | Out-Null
+    Invoke-RestMethod -Method Post "$Api/shifts/$($shift.shiftId)/close" -Headers $AH -ContentType 'application/json' -Body '{"countedCash":100,"note":"E2E test: one cash sale before the count"}' | Out-Null
     Pass 'cash shift closed'
 
     # 2. recent activity -> deferred (default quiet period 600 s)
@@ -302,7 +309,8 @@ try {
     $w = Invoke-WebRequest -Method Post "$Api/products" -Headers $AH -ContentType 'application/json' -Body '{"name":"E2E Blocked","barcode":"4006381333955","category":"beverages","sellingPrice":1,"quantity":1,"minStock":1,"supplierName":"E2E Supplier"}' -SkipHttpErrorCheck
     Check ($w.StatusCode -eq 503 -and $w.Content -match 'UPDATE_IN_PROGRESS') "closed gate refuses a new write with 503 UPDATE_IN_PROGRESS (HTTP $($w.StatusCode))"
     $list = Invoke-RestMethod "$Api/products" -Headers $AH
-    Check (-not (@($list) + @($list.content) | Where-Object { $_ -and $_.PSObject.Properties['name'] -and $_.name -eq 'E2E Blocked' })) 'nothing was saved while the gate was closed; reads still work'
+    $items = if ($list -and $list.PSObject.Properties['content']) { @($list.content) } else { @($list) }
+    Check (-not ($items | Where-Object { $_ -and $_.PSObject.Properties['name'] -and $_.name -eq 'E2E Blocked' })) 'nothing was saved while the gate was closed; reads still work'
     $g = Invoke-WebRequest -Method Post "$Api/system/update-gate" -Headers @{ 'X-ClixSell-Update-Token' = $token } -ContentType 'application/json' -Body '{"action":"open"}' -SkipHttpErrorCheck
     Check ($g.StatusCode -eq 200) 'update gate opens again'
     Start-Sleep -Seconds 20

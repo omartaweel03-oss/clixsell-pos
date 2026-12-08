@@ -210,4 +210,18 @@ void main() {
       expect(e2e, isNot(contains(r"Get-Acl -LiteralPath 'HKLM:")));
     },
   );
+
+  test(
+    'updater writes its registry record with only the rights setup granted (no reg.exe, no CreateSubKey)',
+    () {
+      final reg = File(
+        'updater/src/main/java/com/clixsell/updater/InstallRegistry.java',
+      ).readAsStringSync();
+      expect(reg, isNot(contains('"reg.exe"')));
+      expect(reg, contains("RegistryRights]'SetValue, QueryValues'"));
+      expect(reg, isNot(contains('Bypass')));
+      expect(e2e, contains("'LC,LO,RC,RP,WP'"));
+      expect(e2e, contains('receipt link created for sale'));
+    },
+  );
 }

@@ -122,7 +122,7 @@ through the service environment (test only). No release E performs a real migrat
    Requests already running when the gate closes are finished by Spring's graceful shutdown (WinSW stop timeout 45 s).
 6. **Installer record**: `ClixSell_Setup.exe` refuses older builds/schemas using HKLM\Software\ClixSell `Build`/`Schema`.
    The updater writes `Schema` BEFORE a schema-raising version can start (aborts if it cannot) and
-   Version/VersionDir/Build/Schema after a verified update (reg.exe, 64-bit view) — tested with a fake; real
+   Version/VersionDir/Build/Schema after a verified update (.NET registry API with only SetValue/QueryValues, 64-bit view) — tested with a fake; real
    registry writes are granted to the updater service by setup (QueryValues + SetValue on that key only).
 7. **App/server API compatibility** across one release (old app → new server) must be maintained by releases.
 
