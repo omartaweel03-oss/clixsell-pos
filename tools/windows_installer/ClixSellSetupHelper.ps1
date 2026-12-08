@@ -33,6 +33,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
+# Windows PowerShell 5.1 started from PowerShell 7 inherits its module path and can load the wrong modules
+# (seen in CI: the file-hash cmdlet was "not recognized"): use only the machine's own module path.
+$machineModules = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+if ($machineModules) { $env:PSModulePath = $machineModules }
 
 $ServiceId = 'ClixSellServer'
 $Port = 8080
@@ -48,6 +52,11 @@ function Write-Log([string]$Text) {
   Copy-Item -LiteralPath $Log -Destination (Join-Path $LogDir 'setup-latest.log') -Force
 }
 function Fail([string]$Text) { Write-Log "FAILED: $Text"; exit 2 }
+# SHA-256 of a file (lower case), with .NET only: no dependence on module auto-loading.
+function Get-Sha256([string]$Path) {
+  $sha = [Security.Cryptography.SHA256]::Create(); $fs = [IO.File]::OpenRead($Path)
+  try { ([BitConverter]::ToString($sha.ComputeHash($fs)) -replace '-', '').ToLowerInvariant() } finally { $fs.Dispose(); $sha.Dispose() }
+}
 # Any unexpected error: recorded in the setup log with its line (setup only sees the exit code).
 trap {
   $msg = "FAILED (unexpected error): $($_.Exception.Message) [helper line $($_.InvocationInfo.ScriptLineNumber)]"
@@ -188,7 +197,7 @@ function Install-Updater([bool]$ServerMode) {
   . (Join-Path $versionRoot 'service\ClixSellService.Common.ps1')
   $lock = Get-WinSWLock
   $exeSrc = Join-Path $versionRoot "service\$ServiceId.exe"
-  if ((Get-FileHash -Algorithm SHA256 -LiteralPath $exeSrc).Hash.ToLowerInvariant() -ne $lock.sha256) { Fail "service wrapper is not the pinned $($lock.product) $($lock.version)" }
+  if ((Get-Sha256 $exeSrc) -ne $lock.sha256) { Fail "service wrapper is not the pinned $($lock.product) $($lock.version)" }
   if (-not (Test-Path -LiteralPath (Join-Path $versionRoot 'updater\clixsell-updater.jar'))) { Fail 'this release has no updater\clixsell-updater.jar' }
   $svcDir = Join-Path $AppDir 'service'
   New-Item -ItemType Directory -Path $svcDir -Force | Out-Null
@@ -333,7 +342,7 @@ $versionRoot = Join-Path $AppDir "versions\$VersionDir"
 . (Join-Path $versionRoot 'service\ClixSellService.Common.ps1')   # New-ClixSellServiceXml + checks, from THIS release
 $lock = Get-WinSWLock
 $svcExeSrc = Join-Path $versionRoot "service\$ServiceId.exe"
-$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $svcExeSrc).Hash.ToLowerInvariant()
+$hash = Get-Sha256 $svcExeSrc
 if ($hash -ne $lock.sha256) { Fail "service wrapper is not the pinned $($lock.product) $($lock.version)" }
 
 foreach ($d in 'data', 'keys', 'backups', 'logs', 'config', 'updates') { New-Item -ItemType Directory -Path (Join-Path $DataDir $d) -Force | Out-Null }
@@ -354,7 +363,7 @@ if (Test-Path -LiteralPath $db) {
   # server starts and migrates it; the copy is checked byte for byte
   $copy = Join-Path $DataDir ('backups\pre-install-{0}-{1}.db' -f $VersionDir, (Get-Date -Format 'yyyyMMdd-HHmmss'))
   Copy-Item -LiteralPath $db -Destination $copy
-  if ((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $db).Hash) { Fail 'the pre-install backup copy does not match the database' }
+  if ((Get-Sha256 $copy) -ne (Get-Sha256 $db)) { Fail 'the pre-install backup copy does not match the database' }
   Write-Log "pre-install backup of the existing database: $copy"
 }
 

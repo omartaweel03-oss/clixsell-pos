@@ -182,4 +182,18 @@ void main() {
       expect(e2e, contains('parses in Windows PowerShell 5.1'));
     },
   );
+
+  test(
+    'helper does not depend on module auto-loading for hashes and resets an inherited module path',
+    () {
+      expect(helper, isNot(contains('Get-FileHash')));
+      expect(helper, contains('function Get-Sha256'));
+      expect(
+        helper,
+        contains(
+          r"$machineModules = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')",
+        ),
+      );
+    },
+  );
 }
