@@ -45,7 +45,11 @@ function Note([string]$t) { $l = "$(Get-Date -Format 'HH:mm:ss') $t"; Write-Host
 function Pass([string]$t) { Note "PASS  $t" }
 function Check([bool]$ok, [string]$t) { if ($ok) { Pass $t } else { Note "FAIL  $t"; $script:Failures++ } }
 function Must([bool]$ok, [string]$t) { if ($ok) { Pass $t } else { Note "FAIL  $t (cannot continue)"; $script:Failures++; throw "E2E stopped: $t" } }
-function Sha([string]$f) { (Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLowerInvariant() }
+# reads with FileShare.ReadWrite: the running store server keeps the database open
+function Sha([string]$f) {
+  $st = New-Object IO.FileStream($f, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+  try { $h = [Security.Cryptography.SHA256]::Create(); try { ([BitConverter]::ToString($h.ComputeHash($st)) -replace '-', '').ToLowerInvariant() } finally { $h.Dispose() } } finally { $st.Dispose() }
+}
 function Write-Utf8([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false)) }
 
 # ── release variants (TEST only) ────────────────────────────────────────────────────────────────

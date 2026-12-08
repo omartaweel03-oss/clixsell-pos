@@ -222,6 +222,7 @@ void main() {
       expect(reg, isNot(contains('Bypass')));
       expect(e2e, contains("'LC,LO,RC,RP,WP'"));
       expect(e2e, contains('receipt link created for sale'));
+      expect(e2e, contains('[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete'));
     },
   );
 }
