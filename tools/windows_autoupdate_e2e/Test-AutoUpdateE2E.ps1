@@ -205,7 +205,7 @@ function Test-LeastPrivilege([bool]$ServerMode) {
   Check ($cfg -notmatch 'ClixSellUpdater:\(OI\)\(CI\)\(M\)|ClixSellUpdater:\(OI\)\(CI\)\(F\)') 'updater cannot change the settings folder (read only)'
   $upd = (& icacls.exe (Join-Path $DataDir 'updates')) -join "`n"
   Check ($upd -notmatch 'ClixSellServer') 'the store server has no access to the updater folder'
-  $acl = Get-Acl -LiteralPath 'HKLM:\SOFTWARE\ClixSell'
+  $acl = Get-Acl -Path 'HKLM:\SOFTWARE\ClixSell'
   $regRules = @($acl.Access | Where-Object { "$($_.IdentityReference)" -eq 'NT SERVICE\ClixSellUpdater' })
   Check ($regRules.Count -ge 1 -and -not ($regRules | Where-Object { "$($_.RegistryRights)" -match 'FullControl|Delete|ChangePermissions|TakeOwnership' })) "updater may only set values of HKLM\Software\ClixSell ($(($regRules | ForEach-Object { $_.RegistryRights }) -join ', '))"
   if ($ServerMode) {

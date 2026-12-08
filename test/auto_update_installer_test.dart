@@ -196,4 +196,18 @@ void main() {
       );
     },
   );
+
+  test(
+    'registry rights are set with the .NET API (Get-Acl -LiteralPath fails on HKLM in 5.1)',
+    () {
+      expect(helper, isNot(contains('Get-Acl -LiteralPath')));
+      expect(
+        helper,
+        contains(
+          r"[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('SOFTWARE\ClixSell'",
+        ),
+      );
+      expect(e2e, isNot(contains(r"Get-Acl -LiteralPath 'HKLM:")));
+    },
+  );
 }

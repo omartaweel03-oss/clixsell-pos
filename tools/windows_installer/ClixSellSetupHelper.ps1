@@ -224,11 +224,13 @@ function Install-Updater([bool]$ServerMode) {
   Invoke-Icacls (Join-Path $AppDir 'current') @('/grant', "${who}:(D)", '/L')   # the link itself (not its target)
   Invoke-Icacls (Join-Path $DataDir 'config') @('/grant', "${who}:(OI)(CI)RX")
   # the installer's record (downgrade guard): the updater may set values, nothing else
-  $regPath = 'HKLM:\SOFTWARE\ClixSell'
-  if (-not (Test-Path -LiteralPath $regPath)) { New-Item -Path $regPath -Force | Out-Null }
-  $acl = Get-Acl -LiteralPath $regPath
-  $rule = New-Object Security.AccessControl.RegistryAccessRule($who, 'QueryValues,SetValue,ReadKey', 'Allow')
-  $acl.AddAccessRule($rule); Set-Acl -LiteralPath $regPath -AclObject $acl
+  # (.NET registry API: the Get-Acl cmdlet could not resolve this registry path in Windows PowerShell 5.1)
+  $regKey = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('SOFTWARE\ClixSell', [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree)
+  try {
+    $acl = $regKey.GetAccessControl()
+    $rule = New-Object Security.AccessControl.RegistryAccessRule($who, 'QueryValues,SetValue,ReadKey', 'Allow')
+    $acl.AddAccessRule($rule); $regKey.SetAccessControl($acl)
+  } finally { $regKey.Close() }
   if ($ServerMode) {
     Invoke-Icacls (Join-Path $DataDir 'data') @('/grant', "${who}:(OI)(CI)RX")      # database copy, gate token
     Invoke-Icacls (Join-Path $DataDir 'backups') @('/grant', "${who}:(OI)(CI)M")    # pre-update backups
