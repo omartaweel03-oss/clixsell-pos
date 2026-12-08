@@ -66,3 +66,6 @@ backend/test-sync/
 central/target/
 # the running server's lock file (M5.3)
 *.server-lock
+
+# ClixSell updater build output
+/updater/target/

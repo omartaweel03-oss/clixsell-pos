@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - feature/windows-installer-pa23    # initial testing only; main is NOT a trigger
+      - feature/auto-update               # auto-update development (builds and tests only)
   workflow_dispatch: {}                   # manual runs (the button appears once this file is on the default branch)
 
 permissions:
@@ -45,6 +46,13 @@ jobs:
         run: flutter analyze
       - name: flutter test (all)
         run: flutter test
+      - name: Java 17 for the updater
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00   # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Updater tests on Linux (signatures, policy, download/resume, staging, 20 update scenarios)
+        run: mvn -B -ntp -f updater/pom.xml test
 
   windows-installer:
     name: Release + ClixSell_Setup.exe on Windows
@@ -150,6 +158,61 @@ jobs:
           Write-Host 'service definition checks passed (the refusal above is the expected result)'
           $global:LASTEXITCODE = 0   # the deliberate refusal exits 1; the step result must not depend on it
 
+      - name: Updater tests on real Windows (directory junctions as installed, file locks, 20 update scenarios)
+        shell: pwsh
+        run: |
+          mvn -v
+          mvn -B -ntp -f updater\pom.xml package
+          if ($LASTEXITCODE -ne 0) { throw 'updater tests failed' }
+          $r = Get-ChildItem updater\target\surefire-reports\TEST-*.xml | ForEach-Object { [xml](Get-Content -Raw $_.FullName) }
+          $run = ($r | ForEach-Object { [int]$_.testsuite.tests } | Measure-Object -Sum).Sum
+          $skip = ($r | ForEach-Object { [int]$_.testsuite.skipped } | Measure-Object -Sum).Sum
+          Write-Host "updater tests on Windows: $run run, $skip skipped"
+          if ($skip -ne 0) { throw 'on Windows no updater test may be skipped (the junction test must run here)' }
+
+      - name: Release candidate package (UNSIGNED; the owner signs offline after approval)
+        shell: pwsh
+        run: |
+          # The package an approved update would download. CI never holds a production key and never publishes:
+          # without the owner's offline signature no installation accepts it.
+          $info = Get-Content -Raw (Join-Path $env:RELEASE_DIR 'release.json') | ConvertFrom-Json
+          $verDir = "$($info.version)-$("$($info.sourceCommit)".Substring(0, 7))"
+          $rc = 'C:\ClixSell\release-candidate'
+          New-Item -ItemType Directory -Path $rc | Out-Null
+          $zip = Join-Path $rc "ClixSell-$verDir.zip"
+          Compress-Archive -Path (Join-Path $env:RELEASE_DIR '*') -DestinationPath $zip -CompressionLevel Optimal
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$zip.sha256", "$hash  $(Split-Path -Leaf $zip)`n", (New-Object Text.UTF8Encoding $false))
+          "RC_DIR=$rc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RC_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "release candidate package: $zip  sha256 $hash"
+
+      - name: Signing pipeline check with a THROW-AWAY TEST key (deleted afterwards; never a production key)
+        shell: pwsh
+        run: |
+          $jar = 'updater\target\clixsell-updater.jar'
+          $tmp = Join-Path $env:RUNNER_TEMP 'throwaway-test-key'
+          $key = Join-Path $tmp 'test.key'; $trust = Join-Path $tmp 'test-trust.json'; $man = Join-Path $tmp 'clixsell-manifest.json'
+          try {
+            java -jar $jar keygen --environment test --private $key --trust $trust
+            if ($LASTEXITCODE -ne 0) { throw 'keygen failed' }
+            java -jar $jar manifest --release-json (Join-Path $env:RELEASE_DIR 'release.json') --package $env:RC_ZIP --url "https://example.invalid/$(Split-Path -Leaf $env:RC_ZIP)" --environment test --channel test --sequence $env:GITHUB_RUN_NUMBER --out $man
+            if ($LASTEXITCODE -ne 0) { throw 'manifest failed' }
+            java -jar $jar sign --key $key --trust $trust --manifest $man
+            if ($LASTEXITCODE -ne 0) { throw 'sign failed' }
+            java -jar $jar verify --manifest $man --sig "$man.sig" --trust $trust --environment test --channel test
+            if ($LASTEXITCODE -ne 0) { throw 'verify failed' }
+            java -jar $jar verify-package --manifest $man --sig "$man.sig" --trust $trust --environment test --channel test --package $env:RC_ZIP --work (Join-Path $tmp 'versions')
+            if ($LASTEXITCODE -ne 0) { throw 'the real release package does not pass the checks an installation makes' }
+            java -jar $jar verify --manifest $man --sig "$man.sig" --trust $trust --environment production --channel test
+            if ($LASTEXITCODE -ne 3) { throw "a TEST signature must be rejected by a production installation (exit $LASTEXITCODE)" }
+            Write-Host 'test-key signature accepted by a TEST installation and rejected by a PRODUCTION one (expected)'
+            $global:LASTEXITCODE = 0
+          } finally {
+            Remove-Item -Recurse -Force -LiteralPath $tmp -ErrorAction SilentlyContinue   # the throw-away key never leaves the runner
+          }
+          if (Test-Path -LiteralPath $key) { throw 'the throw-away key was not deleted' }
+
       - name: Build ClixSell_Setup.exe (TEST BUILD)
         shell: pwsh
         run: |
@@ -230,3 +293,13 @@ jobs:
             ${{ env.RELEASE_DIR }}\BUILD-VERIFICATION.txt
             ${{ env.RELEASE_DIR }}\VERSION
             ${{ env.RELEASE_DIR }}\release.json
+
+      - name: Upload the UNSIGNED release candidate package (owner review only; no installation accepts it unsigned)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: ClixSell-ReleaseCandidate-UNSIGNED-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            ${{ env.RC_DIR }}\*.zip
+            ${{ env.RC_DIR }}\*.zip.sha256

@@ -1,0 +1,4 @@
+{
+  "comment": "ClixSell release-signing PUBLIC keys (production). Empty on purpose: no production key has been created yet, so production installations reject every update until the owner creates the offline key and its public key is added here in an approved change. Test keys are never listed here.",
+  "keys": []
+}
