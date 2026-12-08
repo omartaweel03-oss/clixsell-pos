@@ -352,5 +352,4 @@ jobs:
           path: |
             ${{ runner.temp }}\e2e\E2E-*.txt
             ${{ runner.temp }}\e2e\setup-*.log
-            C:\ProgramData\ClixSell\updates\updater.log
-            C:\ProgramData\ClixSell\logs\setup-*.log
+            ${{ runner.temp }}\e2e\logs\*.log

@@ -177,8 +177,8 @@ begin
     Expected := Lowercase(ExpandConstant('{autopf}\ClixSell\service\ClixSellServer.exe'));
     if Pos(Expected, Lowercase(ImagePath)) = 0 then
     begin
-      MsgBox('A Windows service named ClixSellServer already exists and does not belong to this ClixSell installation:' + #13#10 + ImagePath + #13#10#13#10 +
-        'Setup stops so that no second store server is installed.', mbCriticalError, MB_OK);
+      SuppressibleMsgBox('A Windows service named ClixSellServer already exists and does not belong to this ClixSell installation:' + #13#10 + ImagePath + #13#10#13#10 +
+        'Setup stops so that no second store server is installed.', mbCriticalError, MB_OK, IDOK);
       Result := False;
       exit;
     end;
@@ -188,8 +188,8 @@ begin
     Expected := Lowercase(ExpandConstant('{autopf}\ClixSell\service\ClixSellUpdater.exe'));
     if Pos(Expected, Lowercase(ImagePath)) = 0 then
     begin
-      MsgBox('A Windows service named ClixSellUpdater already exists and does not belong to this ClixSell installation:' + #13#10 + ImagePath + #13#10#13#10 +
-        'Setup stops.', mbCriticalError, MB_OK);
+      SuppressibleMsgBox('A Windows service named ClixSellUpdater already exists and does not belong to this ClixSell installation:' + #13#10 + ImagePath + #13#10#13#10 +
+        'Setup stops.', mbCriticalError, MB_OK, IDOK);
       Result := False;
       exit;
     end;
@@ -197,13 +197,13 @@ begin
   { never install an older build or schema over a newer one (a migrated database must not meet older programs) }
   if RegQueryDWordValue(HKLM, RegKey, 'Build', OldBuild) and (OldBuild > {#AppBuild}) then
   begin
-    MsgBox('A newer ClixSell build (' + IntToStr(OldBuild) + ') is installed. Setup does not install older versions.', mbCriticalError, MB_OK);
+    SuppressibleMsgBox('A newer ClixSell build (' + IntToStr(OldBuild) + ') is installed. Setup does not install older versions.', mbCriticalError, MB_OK, IDOK);
     Result := False;
     exit;
   end;
   if RegQueryDWordValue(HKLM, RegKey, 'Schema', OldSchema) and (OldSchema > {#SchemaNumber}) then
   begin
-    MsgBox('The installed ClixSell uses a newer database version (V' + IntToStr(OldSchema) + '). Setup does not install older versions.', mbCriticalError, MB_OK);
+    SuppressibleMsgBox('The installed ClixSell uses a newer database version (V' + IntToStr(OldSchema) + '). Setup does not install older versions.', mbCriticalError, MB_OK, IDOK);
     Result := False;
     exit;
   end;
@@ -314,7 +314,7 @@ begin
     P := PasswordProblem(PasswordPage.Values[0], PasswordPage.Values[1]);
     if P <> '' then
     begin
-      MsgBox(P, mbError, MB_OK); Result := False;
+      SuppressibleMsgBox(P, mbError, MB_OK, IDOK); Result := False;
     end;
   end;
   if CurPageID = CashierPage.ID then
@@ -322,11 +322,11 @@ begin
     PortNumber := StrToIntDef(CashierPage.Values[1], 0);
     if not IsHostName(CashierPage.Values[0]) then
     begin
-      MsgBox('Enter the address as numbers and dots (for example 192.168.1.20) or a computer name, without http://.', mbError, MB_OK); Result := False;
+      SuppressibleMsgBox('Enter the address as numbers and dots (for example 192.168.1.20) or a computer name, without http://.', mbError, MB_OK, IDOK); Result := False;
     end
     else if (PortNumber < 1) or (PortNumber > 65535) then
     begin
-      MsgBox('The port must be a number from 1 to 65535 (normally 8080).', mbError, MB_OK); Result := False;
+      SuppressibleMsgBox('The port must be a number from 1 to 65535 (normally 8080).', mbError, MB_OK, IDOK); Result := False;
     end;
   end;
 end;
@@ -409,9 +409,9 @@ begin
   if Code <> 0 then
   begin
     InstallFailed := True;
-    MsgBox('ClixSell could not finish setting up this computer (code ' + IntToStr(Code) + ').' + #13#10 +
+    SuppressibleMsgBox('ClixSell could not finish setting up this computer (code ' + IntToStr(Code) + ').' + #13#10 +
       'Store data was not deleted. Details: ' + DataDir() + '\logs\setup-latest.log' + #13#10 +
-      'Fix the reported problem and run setup again.', mbCriticalError, MB_OK);
+      'Fix the reported problem and run setup again.', mbCriticalError, MB_OK, IDOK);
     exit;
   end;
   if IsServerMode() then RegWriteStringValue(HKLM, RegKey, 'InstallMode', 'server') else RegWriteStringValue(HKLM, RegKey, 'InstallMode', 'cashier');
@@ -423,12 +423,18 @@ begin
   { only now (after setup's own record) may the updater run }
   Code := RunHelper('-Action StartUpdater -AppDir "' + ExpandConstant('{app}') + '"');
   if Code <> 0 then
-    MsgBox('ClixSell is installed, but its automatic updater did not start (code ' + IntToStr(Code) + '). Details: ' + DataDir() + '\logs', mbError, MB_OK);
+    SuppressibleMsgBox('ClixSell is installed, but its automatic updater did not start (code ' + IntToStr(Code) + '). Details: ' + DataDir() + '\logs', mbError, MB_OK, IDOK);
   if IsServerMode() and (BindAddress() = '0.0.0.0') and (ExistingMode = '') then
-    MsgBox('Cashier computers can connect only after you allow ClixSell through Windows Firewall on PRIVATE networks.' + #13#10 +
+    SuppressibleMsgBox('Cashier computers can connect only after you allow ClixSell through Windows Firewall on PRIVATE networks.' + #13#10 +
       'Setup did not change the firewall. When you are ready, run in PowerShell as administrator:' + #13#10#13#10 +
       'New-NetFirewallRule -DisplayName "ClixSell Store Server" -Direction Inbound -Protocol TCP -LocalPort 8080 -Profile Private -RemoteAddress LocalSubnet -Action Allow',
-      mbInformation, MB_OK);
+      mbInformation, MB_OK, IDOK);
+end;
+
+{ unattended installs (/VERYSILENT) must not report success when the configuration step failed }
+function GetCustomSetupExitCode: Integer;
+begin
+  if InstallFailed then Result := 8 else Result := 0;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -436,7 +442,7 @@ begin
   if CurUninstallStep = usPostUninstall then
   begin
     RegDeleteKeyIncludingSubkeys(HKLM, RegKey);
-    MsgBox('ClixSell programs were removed. Store data was kept in ' + ExpandConstant('{commonappdata}\ClixSell') +
-      ' (database, keys, backups, settings).', mbInformation, MB_OK);
+    SuppressibleMsgBox('ClixSell programs were removed. Store data was kept in ' + ExpandConstant('{commonappdata}\ClixSell') +
+      ' (database, keys, backups, settings).', mbInformation, MB_OK, IDOK);
   end;
 end;

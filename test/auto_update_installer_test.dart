@@ -146,4 +146,27 @@ void main() {
       expect(job, contains('Test-AutoUpdateE2E.ps1'));
     },
   );
+
+  test(
+    'unattended setup never waits for a click and reports a failed configuration as an exit code',
+    () {
+      expect(
+        RegExp(r'(?<![A-Za-z])MsgBox\(').hasMatch(iss),
+        isFalse,
+        reason: 'MsgBox ignores /SUPPRESSMSGBOXES: use SuppressibleMsgBox',
+      );
+      expect(iss, contains('function GetCustomSetupExitCode: Integer;'));
+      expect(iss, contains('if InstallFailed then Result := 8'));
+      expect(e2e, contains('function Wait-Setup'));
+      expect(
+        e2e,
+        isNot(
+          contains(
+            r'$Installer -ArgumentList (@('
+            "'/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', \"/LOG=`\"\$log`\"\") + \$SetupArgs) -Wait",
+          ),
+        ),
+      );
+    },
+  );
 }

@@ -158,9 +158,20 @@ function Invoke-ServiceCheck([int]$TimeoutSeconds = 900) {
 
 function Install-Setup([string[]]$SetupArgs, [string]$Name) {
   $log = Join-Path $WorkDir "setup-$Name.log"
-  $p = Start-Process -FilePath $Installer -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"") + $SetupArgs) -Wait -PassThru
-  Note "setup ($Name) exit code $($p.ExitCode)"
-  $p.ExitCode
+  $p = Start-Process -FilePath $Installer -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"") + $SetupArgs) -PassThru
+  Wait-Setup $p "setup ($Name)" $log
+}
+
+# Waits for an unattended setup/uninstall with a time limit: a setup that waits for a click on a test runner
+# must fail the test with its log, not hang the job.
+function Wait-Setup($Proc, [string]$What, [string]$Log, [int]$Minutes = 15) {
+  if (-not $Proc.WaitForExit($Minutes * 60 * 1000)) {
+    Get-Process -Name 'ClixSell_Setup*', 'unins*' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    if ($Log -and (Test-Path -LiteralPath $Log)) { Write-Host "== $Log"; Get-Content -LiteralPath $Log -Tail 60 | Out-Host }
+    throw "$What did not finish within $Minutes minutes (stopped)"
+  }
+  Note "$What exit code $($Proc.ExitCode)"
+  $Proc.ExitCode
 }
 
 function Show-Diagnostics {
@@ -414,9 +425,11 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_foreve
   # ── uninstall: programs and services go, store data stays ─────────────────────────────────────
   $dataBefore = @(Get-ChildItem $DataDir -Recurse -File -Include *.db, *.key, clixsell-client.json | ForEach-Object { "$($_.FullName)=$(Sha $_.FullName)" })
   $unins = Get-ChildItem $AppDir -Filter 'unins*.exe' | Select-Object -First 1
-  $p = Start-Process -FilePath $unins.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+  $ulog = Join-Path $WorkDir 'setup-uninstall.log'
+  $p = Start-Process -FilePath $unins.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$ulog`"" -PassThru
+  $ucode = Wait-Setup $p 'uninstall' $ulog
   Start-Sleep -Seconds 5
-  Check ($p.ExitCode -eq 0) "uninstall exit code $($p.ExitCode)"
+  Check ($ucode -eq 0) "uninstall exit code $ucode"
   Check ($null -eq (Get-Service ClixSellUpdater -ErrorAction SilentlyContinue)) 'updater service removed'
   Check ($null -eq (Get-Service ClixSellServer -ErrorAction SilentlyContinue)) 'store server service removed'
   Check (-not (Test-Path -LiteralPath (Join-Path $AppDir 'versions'))) 'all version folders removed (including ones the updater added)'
@@ -434,6 +447,12 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_foreve
   $pass = @($script:Results | Where-Object { $_ -match ' PASS ' }).Count
   Note "SUMMARY $Mode`: $pass passed, $($script:Failures) failed"
   Write-Utf8 $Report (($script:Results -join "`r`n") + "`r`n")
+  # logs for the uploaded artifact (one folder: the upload cannot mix drives); log files only, never data
+  $logOut = Join-Path $WorkDir 'logs'
+  New-Item -ItemType Directory -Force -Path $logOut | Out-Null
+  foreach ($f in @($UpdLog) + @(Get-ChildItem (Join-Path $DataDir 'logs') -Filter 'setup-*.log' -ErrorAction SilentlyContinue | ForEach-Object FullName)) {
+    if ($f -and (Test-Path -LiteralPath $f)) { Copy-Item -LiteralPath $f -Destination $logOut -Force -ErrorAction SilentlyContinue }
+  }
 }
 if ($script:Failures -gt 0) { exit 1 }
 exit 0
