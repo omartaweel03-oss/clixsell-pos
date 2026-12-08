@@ -48,6 +48,13 @@ function Write-Log([string]$Text) {
   Copy-Item -LiteralPath $Log -Destination (Join-Path $LogDir 'setup-latest.log') -Force
 }
 function Fail([string]$Text) { Write-Log "FAILED: $Text"; exit 2 }
+# Any unexpected error: recorded in the setup log with its line (setup only sees the exit code).
+trap {
+  $msg = "FAILED (unexpected error): $($_.Exception.Message) [helper line $($_.InvocationInfo.ScriptLineNumber)]"
+  try { Write-Log $msg } catch { }
+  [Console]::Error.WriteLine($msg)
+  exit 3
+}
 
 function Get-OurService { Get-CimInstance Win32_Service -Filter "Name='$ServiceId'" -ErrorAction SilentlyContinue }
 function Assert-ServiceIsOurs($svc) {

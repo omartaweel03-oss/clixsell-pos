@@ -182,6 +182,9 @@ function Show-Diagnostics {
       @(Get-ChildItem (Join-Path $DataDir 'updates\logs') -File -ErrorAction SilentlyContinue | ForEach-Object FullName)) {
     if ($f -and (Test-Path -LiteralPath $f)) { Write-Host "== $f"; Get-Content -LiteralPath $f -Tail 80 | Out-Host }
   }
+  foreach ($f in @(Get-ChildItem $WorkDir -Filter 'setup-*.log' -ErrorAction SilentlyContinue | ForEach-Object FullName)) {
+    Write-Host "== $f"; Get-Content -LiteralPath $f -Tail 40 | Out-Host
+  }
   $j = Join-Path $DataDir 'updates\journal.json'
   if (Test-Path $j) { Write-Host "== journal"; Get-Content $j | Out-Host }
 }
@@ -217,6 +220,16 @@ function Test-LeastPrivilege([bool]$ServerMode) {
 $feedProc = $null
 $fakeProc = $null
 try {
+  # setup runs its helper with Windows PowerShell 5.1: the scripts must parse there, not only in PowerShell 7
+  $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+  $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  foreach ($f in @('tools\windows_installer\ClixSellSetupHelper.ps1', 'tools\windows_service\ClixSellService.Common.ps1')) {
+    $full = Join-Path $repo $f
+    $cmd = "`$e = `$null; [void][Management.Automation.Language.Parser]::ParseFile('$full', [ref]`$null, [ref]`$e); `$e | ForEach-Object { 'line ' + `$_.Extent.StartLineNumber + ': ' + `$_.Message }"
+    $errs = @(& $ps51 -NoProfile -NonInteractive -Command $cmd)
+    Must ($errs.Count -eq 0) "$f parses in Windows PowerShell 5.1$(if ($errs.Count) { ': ' + ($errs -join ' | ') })"
+  }
+
   $feedProc = Start-Process -FilePath python -ArgumentList @('-m', 'http.server', "$FeedPort", '--bind', '127.0.0.1', '--directory', $Feed) -PassThru -WindowStyle Hidden
   Start-Sleep -Seconds 2
   $cfgFile = Join-Path $WorkDir 'updater-test.json'

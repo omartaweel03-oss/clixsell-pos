@@ -309,7 +309,8 @@ var
   PortNumber: Integer;
 begin
   Result := True;
-  if CurPageID = PasswordPage.ID then
+  { silent: the page is empty; /ADMINPASSWORDFILE is checked with the same rules in PrepareToInstall }
+  if (CurPageID = PasswordPage.ID) and not WizardSilent() then
   begin
     P := PasswordProblem(PasswordPage.Values[0], PasswordPage.Values[1]);
     if P <> '' then

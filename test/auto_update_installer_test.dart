@@ -169,4 +169,17 @@ void main() {
       );
     },
   );
+
+  test(
+    'silent store server setup: password from the file only; helper errors are logged; scripts parse in PowerShell 5.1',
+    () {
+      expect(
+        iss,
+        contains('(CurPageID = PasswordPage.ID) and not WizardSilent()'),
+      );
+      expect(iss, contains('if not UnattendedPassword(P) then'));
+      expect(helper, contains('FAILED (unexpected error)'));
+      expect(e2e, contains('parses in Windows PowerShell 5.1'));
+    },
+  );
 }
