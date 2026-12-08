@@ -1,11 +1,18 @@
 ; ClixSell POS - Windows installer (Inno Setup 6.3 or newer), P-A2.3. *** TEST BUILD ***
-; Built ONLY by Build-ClixSellInstaller.ps1, which verifies a layout-2 release folder first and passes the
+; Built ONLY by Build-ClixSellInstaller.ps1, which verifies a layout-3 release folder first and passes the
 ; values below with /D. No developer-specific path is written here.
 ;
 ; Program files:  {autopf}\ClixSell\versions\<VerDir>\...   + "current" junction + service\ (made by the helper)
 ; Store data:     {commonappdata}\ClixSell\...               (C:\ProgramData\ClixSell) - NEVER deleted by setup
 ;                                                             or uninstall; existing files are never overwritten
 ; No firewall rule, no LocalSystem service, no demo settings, no passwords in this script or its logs.
+; Every mode also gets the automatic updater service ClixSellUpdater (NT SERVICE\ClixSellUpdater, least privilege;
+; production updates stay OFF until an approved production key is built into the updater).
+;
+; Unattended (test machines): /VERYSILENT /SUPPRESSMSGBOXES /MODE=server|cashier
+;   server:  /BINDADDRESS=127.0.0.1|0.0.0.0  /ADMINPASSWORDFILE=<file with the sysadmin password> (new store only)
+;   cashier: /SERVERHOST=<address> /SERVERPORT=<port>
+;   TEST update installations only: /UPDATECONFIG=<updater.json, environment "test"> /UPDATETRUST=<test public keys>
 
 #ifndef ReleaseDir
   #error ReleaseDir is not defined: build with tools\windows_installer\Build-ClixSellInstaller.ps1
@@ -69,10 +76,12 @@ Name: "desktopicon"; Description: "Create a ClixSell POS shortcut on the desktop
 [Files]
 ; app: every mode
 Source: "{#ReleaseDir}\app\*"; DestDir: "{app}\versions\{#VerDir}\app"; Flags: recursesubdirs createallsubdirs ignoreversion
-; server, Java runtime and service files: store server only
+; server: store server only
 Source: "{#ReleaseDir}\server\*"; DestDir: "{app}\versions\{#VerDir}\server"; Flags: recursesubdirs createallsubdirs ignoreversion; Check: IsServerMode
-Source: "{#ReleaseDir}\runtime\*"; DestDir: "{app}\versions\{#VerDir}\runtime"; Flags: recursesubdirs createallsubdirs ignoreversion; Check: IsServerMode
-Source: "{#ReleaseDir}\service\*"; DestDir: "{app}\versions\{#VerDir}\service"; Flags: recursesubdirs createallsubdirs ignoreversion; Check: IsServerMode
+; Java runtime, service wrapper and the automatic updater: every mode (the updater runs on this runtime)
+Source: "{#ReleaseDir}\runtime\*"; DestDir: "{app}\versions\{#VerDir}\runtime"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#ReleaseDir}\service\*"; DestDir: "{app}\versions\{#VerDir}\service"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#ReleaseDir}\updater\*"; DestDir: "{app}\versions\{#VerDir}\updater"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; release information (traceability)
 Source: "{#ReleaseDir}\VERSION"; DestDir: "{app}\versions\{#VerDir}"; Flags: ignoreversion
 Source: "{#ReleaseDir}\release.json"; DestDir: "{app}\versions\{#VerDir}"; Flags: ignoreversion
@@ -87,13 +96,17 @@ Name: "{autoprograms}\ClixSell POS"; Filename: "{app}\current\app\ClixSellPOS.ex
 Name: "{autodesktop}\ClixSell POS"; Filename: "{app}\current\app\ClixSellPOS.exe"; WorkingDir: "{app}\current\app"; IconFilename: "{app}\versions\{#VerDir}\app\ClixSellPOS.exe"; Tasks: desktopicon
 
 [UninstallRun]
-; stops and unregisters OUR service and removes the "current" link; never touches ProgramData
+; stops and unregisters the updater, then OUR server service, removes the "current" link; never touches ProgramData
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\installer\ClixSellSetupHelper.ps1"" -Action Uninstall -AppDir ""{app}"""; Flags: runhidden waituntilterminated; RunOnceId: "ClixSellUninstallService"
 
 [UninstallDelete]
 ; only files the helper created inside the PROGRAM folder; nothing under {commonappdata}
 Type: files; Name: "{app}\service\ClixSellServer.xml"
 Type: files; Name: "{app}\service\ClixSellServer.exe"
+Type: files; Name: "{app}\service\ClixSellUpdater.xml"
+Type: files; Name: "{app}\service\ClixSellUpdater.exe"
+; versions the automatic updater added (program files only; store data is elsewhere and kept)
+Type: filesandordirs; Name: "{app}\versions"
 Type: dirifempty; Name: "{app}\service"
 Type: dirifempty; Name: "{app}\installer"
 Type: dirifempty; Name: "{app}\versions"
@@ -103,6 +116,7 @@ Type: dirifempty; Name: "{app}"
 const
   RegKey = 'Software\ClixSell';
   ServiceKey = 'SYSTEM\CurrentControlSet\Services\ClixSellServer';
+  UpdaterKey = 'SYSTEM\CurrentControlSet\Services\ClixSellUpdater';
 
 var
   ModePage: TInputOptionWizardPage;
@@ -138,6 +152,12 @@ begin
     Result := ModePage.SelectedValueIndex = 0;
 end;
 
+{ /PARAM=value on the setup command line (unattended test installations) }
+function CmdParam(Name: String): String;
+begin
+  Result := ExpandConstant('{param:' + Name + '|}');
+end;
+
 function IsCashierMode(): Boolean;
 begin
   Result := not IsServerMode();
@@ -159,6 +179,17 @@ begin
     begin
       MsgBox('A Windows service named ClixSellServer already exists and does not belong to this ClixSell installation:' + #13#10 + ImagePath + #13#10#13#10 +
         'Setup stops so that no second store server is installed.', mbCriticalError, MB_OK);
+      Result := False;
+      exit;
+    end;
+  end;
+  if RegQueryStringValue(HKLM, UpdaterKey, 'ImagePath', ImagePath) then
+  begin
+    Expected := Lowercase(ExpandConstant('{autopf}\ClixSell\service\ClixSellUpdater.exe'));
+    if Pos(Expected, Lowercase(ImagePath)) = 0 then
+    begin
+      MsgBox('A Windows service named ClixSellUpdater already exists and does not belong to this ClixSell installation:' + #13#10 + ImagePath + #13#10#13#10 +
+        'Setup stops.', mbCriticalError, MB_OK);
       Result := False;
       exit;
     end;
@@ -205,6 +236,11 @@ begin
   CashierPage.Add('Address:', False);
   CashierPage.Add('Port:', False);
   CashierPage.Values[1] := '8080';
+  { unattended test installations: the same pages, filled from the command line }
+  if Lowercase(CmdParam('MODE')) = 'cashier' then ModePage.SelectedValueIndex := 1;
+  if CmdParam('BINDADDRESS') = '0.0.0.0' then NetworkPage.Values[0] := True;
+  if CmdParam('SERVERHOST') <> '' then CashierPage.Values[0] := CmdParam('SERVERHOST');
+  if CmdParam('SERVERPORT') <> '' then CashierPage.Values[1] := CmdParam('SERVERPORT');
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -247,6 +283,26 @@ begin
   end;
 end;
 
+function PasswordProblem(P, Repeated: String): String;
+begin
+  Result := '';
+  if (Length(P) < 8) or (Length(P) > 72) then Result := 'The password must be 8 to 72 characters long.'
+  else if not IsPrintableAscii(P) then Result := 'Use letters, digits and symbols only (no spaces or non-Latin characters).'
+  else if P <> Repeated then Result := 'The two passwords are not the same.'
+  else if IsDemoPassword(P) then Result := 'This is a publicly known demo password. Choose your own.';
+end;
+
+{ unattended: the password comes from a file (first line), checked with the same rules as the wizard page }
+function UnattendedPassword(var P: String): Boolean;
+var
+  Lines: TArrayOfString;
+begin
+  Result := False;
+  if (CmdParam('ADMINPASSWORDFILE') = '') or not LoadStringsFromFile(CmdParam('ADMINPASSWORDFILE'), Lines) or (GetArrayLength(Lines) < 1) then exit;
+  P := Trim(Lines[0]);
+  Result := PasswordProblem(P, P) = '';
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   P: String;
@@ -255,22 +311,10 @@ begin
   Result := True;
   if CurPageID = PasswordPage.ID then
   begin
-    P := PasswordPage.Values[0];
-    if (Length(P) < 8) or (Length(P) > 72) then
+    P := PasswordProblem(PasswordPage.Values[0], PasswordPage.Values[1]);
+    if P <> '' then
     begin
-      MsgBox('The password must be 8 to 72 characters long.', mbError, MB_OK); Result := False;
-    end
-    else if not IsPrintableAscii(P) then
-    begin
-      MsgBox('Use letters, digits and symbols only (no spaces or non-Latin characters).', mbError, MB_OK); Result := False;
-    end
-    else if P <> PasswordPage.Values[1] then
-    begin
-      MsgBox('The two passwords are not the same.', mbError, MB_OK); Result := False;
-    end
-    else if IsDemoPassword(P) then
-    begin
-      MsgBox('This is a publicly known demo password. Choose your own.', mbError, MB_OK); Result := False;
+      MsgBox(P, mbError, MB_OK); Result := False;
     end;
   end;
   if CurPageID = CashierPage.ID then
@@ -297,6 +341,26 @@ begin
     Result := '127.0.0.1';
 end;
 
+{ the automatic updater must not run while setup changes program files (it records its step and repairs it at
+  its next start); setup starts it again at the end }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+  P: String;
+begin
+  Result := '';
+  if IsServerMode() and not DatabaseExists() and WizardSilent() then
+    if not UnattendedPassword(P) then
+    begin
+      Result := 'Unattended store server setup needs /ADMINPASSWORDFILE= with a valid password (8 to 72 characters, not a demo password).';
+      exit;
+    end;
+  if RegKeyExists(HKLM, UpdaterKey) then
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+        '-NoProfile -NonInteractive -Command "Stop-Service -Name ClixSellUpdater -ErrorAction Stop"', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      Result := 'The ClixSell automatic updater service could not be stopped. Try again in a few minutes.';
+end;
+
 function RunHelper(Params: String): Integer;
 var
   Code: Integer;
@@ -310,7 +374,7 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Params, SecretFile: String;
+  Params, SecretFile, P: String;
   Code: Integer;
 begin
   if CurStep <> ssPostInstall then exit;
@@ -323,7 +387,11 @@ begin
       { one-time hand-off of the password to the helper: a file in setup's private temporary folder, read and
         deleted by the helper before the server starts; the password is never on a command line or in a log }
       SecretFile := ExpandConstant('{tmp}\clixsell-first-admin.txt');
-      SaveStringToFile(SecretFile, PasswordPage.Values[0], False);
+      if WizardSilent() and UnattendedPassword(P) then
+        SaveStringToFile(SecretFile, P, False)
+      else
+        SaveStringToFile(SecretFile, PasswordPage.Values[0], False);
+      P := '';
       Params := Params + ' -PasswordFile "' + SecretFile + '"';
     end;
   end
@@ -333,6 +401,8 @@ begin
     if not ClientConfigExists() then
       Params := Params + ' -ServerHost "' + CashierPage.Values[0] + '" -ServerPort ' + IntToStr(StrToIntDef(CashierPage.Values[1], 8080));
   end;
+  if CmdParam('UPDATECONFIG') <> '' then
+    Params := Params + ' -UpdateConfigFile "' + CmdParam('UPDATECONFIG') + '" -UpdateTrustFile "' + CmdParam('UPDATETRUST') + '"';
   WizardForm.StatusLabel.Caption := 'Configuring ClixSell (this can take a few minutes)...';
   Code := RunHelper(Params);
   if FileExists(ExpandConstant('{tmp}\clixsell-first-admin.txt')) then DeleteFile(ExpandConstant('{tmp}\clixsell-first-admin.txt'));
@@ -350,6 +420,10 @@ begin
   RegWriteStringValue(HKLM, RegKey, 'VersionDir', '{#VerDir}');
   RegWriteDWordValue(HKLM, RegKey, 'Build', {#AppBuild});
   RegWriteDWordValue(HKLM, RegKey, 'Schema', {#SchemaNumber});
+  { only now (after setup's own record) may the updater run }
+  Code := RunHelper('-Action StartUpdater -AppDir "' + ExpandConstant('{app}') + '"');
+  if Code <> 0 then
+    MsgBox('ClixSell is installed, but its automatic updater did not start (code ' + IntToStr(Code) + '). Details: ' + DataDir() + '\logs', mbError, MB_OK);
   if IsServerMode() and (BindAddress() = '0.0.0.0') and (ExistingMode = '') then
     MsgBox('Cashier computers can connect only after you allow ClixSell through Windows Firewall on PRIVATE networks.' + #13#10 +
       'Setup did not change the firewall. When you are ready, run in PowerShell as administrator:' + #13#10#13#10 +

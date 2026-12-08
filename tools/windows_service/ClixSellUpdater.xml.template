@@ -1,0 +1,43 @@
+<!--
+  ClixSell POS - automatic updater Windows service definition (WinSW 2.12.0, same pinned binary as the server).
+  The installer fills the double-brace placeholders with New-ClixSellUpdaterXml (ClixSellService.Common.ps1),
+  which also validates the result.
+   - Least privilege: virtual account NT SERVICE\ClixSellUpdater, never LocalSystem. The installer grants it
+     exactly what an update needs (see docs/AUTO_UPDATE.md, "Privileges"): start/stop/query of ClixSellServer,
+     modify versions\ and its own updates\ folder, read the store data, write install-state.json and the
+     installer record in the registry. No access to the keys folder.
+   - It runs the updater of the CURRENT version, so an installed update also updates the updater (it asks Windows
+     to restart it: exit code 75 -> onfailure restart).
+   - stoptimeout 120 sec: a step in progress may finish; anything cut short is repaired at the next start.
+-->
+<service>
+  <id>ClixSellUpdater</id>
+  <name>ClixSell Updater</name>
+  <description>Installs signed ClixSell POS updates only when the store is idle. Programs: {{APP_DIR}}. Data: {{DATA_DIR}}.</description>
+
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+
+  <serviceaccount>
+    <domain>NT SERVICE</domain>
+    <user>ClixSellUpdater</user>
+  </serviceaccount>
+
+  <executable>{{APP_DIR}}\current\runtime\bin\java.exe</executable>
+  <arguments>-Xmx128m -jar "{{APP_DIR}}\current\updater\clixsell-updater.jar" service --app-dir "{{APP_DIR}}" --data-dir "{{DATA_DIR}}"</arguments>
+  <workingdirectory>{{DATA_DIR}}\updates</workingdirectory>
+  <hidewindow>true</hidewindow>
+
+  <stoptimeout>120 sec</stoptimeout>
+  <onfailure action="restart" delay="1 min"/>
+  <onfailure action="restart" delay="5 min"/>
+  <onfailure action="restart" delay="30 min"/>
+  <onfailure action="none"/>
+  <resetfailure>1 hour</resetfailure>
+
+  <logpath>{{DATA_DIR}}\updates\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>5120</sizeThreshold>
+    <keepFiles>4</keepFiles>
+  </log>
+</service>

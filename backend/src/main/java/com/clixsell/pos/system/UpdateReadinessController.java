@@ -60,7 +60,7 @@ public class UpdateReadinessController {
     public ResponseEntity<Map<String, Object>> readiness(HttpServletRequest request) {
         if (!isLoopback(request.getRemoteAddr())) return ResponseEntity.notFound().build();
 
-        int openShifts = db.queryForObject("SELECT COUNT(*) FROM cash_shifts WHERE status = 'OPEN'", Integer.class);
+        int openShifts = openShifts();
         int inFlight = activity.inFlight();
         Instant last = activity.lastFinished();
         Long secondsSinceLastWrite = last == null ? null : Duration.between(last, Instant.now()).toSeconds();
@@ -77,9 +77,18 @@ public class UpdateReadinessController {
         body.put("writesInProgress", inFlight);
         body.put("secondsSinceLastWrite", secondsSinceLastWrite);
         body.put("quietPeriodSeconds", quietSeconds);
+        body.put("gateClosed", activity.gateClosed());
         body.put("serverVersion", serverVersion());
         body.put("schemaVersion", schemaVersion());
         return ResponseEntity.ok(body);
+    }
+
+    int openShifts() {
+        return db.queryForObject("SELECT COUNT(*) FROM cash_shifts WHERE status = 'OPEN'", Integer.class);
+    }
+
+    long quietSeconds() {
+        return quietSeconds;
     }
 
     /** The backend's version from its JAR manifest (Implementation-Version), or "development" when run from sources. */

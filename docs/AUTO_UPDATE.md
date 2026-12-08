@@ -1,13 +1,17 @@
 # ClixSell POS — Automatic updates (design, status, owner decisions)
 
-Status: **development / test only.** No production signing key exists, the built-in production trust list is
-empty, and the updater is NOT installed by `ClixSell_Setup.exe` yet. No installation can be updated by anything in
-this branch.
+Status: **development / test only.** No production signing key exists and the built-in production trust list is
+empty. `ClixSell_Setup.exe` (TEST BUILD) now installs the updater service on store server and cashier computers, but
+without an approved production key it makes **no network request at all** (it logs "automatic updates are DISABLED").
+Only a TEST installation (set up with `/UPDATECONFIG` + `/UPDATETRUST`) accepts TEST-signed updates.
 
 ## 1. Pieces
 
 | Piece | Where | What it does |
 |---|---|---|
+| Update gate | `UpdateGateController.java`, `WriteActivityTracker.java` | `POST /api/system/update-gate` (loopback only, header `X-ClixSell-Update-Token` = the random token the server writes at every start to `ProgramData\ClixSell\data\update-gate.token`). `close` checks "no write in progress, quiet period over, no open cash shift" and starts refusing new writes (503 `UPDATE_IN_PROGRESS`, nothing saved) **in one locked step**; lease 60–1800 s (updater: 15 min); `open` releases it. Fixes the readiness → stop race. |
+| Compatibility | `CompatibilityController.java` | `GET /api/system/compatibility` (public, no secrets): `{product, build, apiLevel}` from `release.json`; cashier updaters wait until the server build ≥ `minServerBuildForClients`. |
+| Updater service | `ServiceLoop.java`, `tools/windows_service/ClixSellUpdater.xml.template` | Windows service `ClixSellUpdater` (WinSW, `NT SERVICE\ClixSellUpdater`): start-up repair, first check after 5 min, then every **6 h** (−10 % jitter; settings 1–24 h), retry 30 min after a deferral; exits 75 after installing so Windows restarts it on the NEW updater. |
 | Update readiness | `backend/.../system/UpdateReadinessController.java`, `WriteActivityTracker.java` | `GET /api/system/update-readiness`, answers **only 127.0.0.1/::1** (others: 404). `safeToUpdate` is false while a cash shift is OPEN, while any POST/PUT/PATCH/DELETE under `/api/` is in progress, or within the quiet period (default 600 s) after the last one. Reports `serverVersion`, `schemaVersion`. |
 | Updater | `updater/` (plain Java 17, no dependencies) | Signed-manifest check, policy, download, staging, install orchestration, recovery. Runs on the release's own Java runtime. |
 | Release tools | `clixsell-updater.jar keygen / manifest / sign / verify / verify-package` | Used by the owner offline (production) and by CI with throw-away TEST keys. |
@@ -60,25 +64,66 @@ in-flight requests) -> BACKED_UP: copy clixsell.db(+wal/shm) while stopped, SHA-
 * **Cashier computers**: app only, no service, no database; waits until the server reports a compatible build;
   the switched version is used from the next app start (running app keeps its files).
 
+## 3a. Installer integration and privileges
+
+Setup (administrator, once per install/upgrade; this is the ONLY elevated step) does, in this order:
+1. `PrepareToInstall`: stops `ClixSellUpdater` (an update in progress finishes its step or is repaired at next start).
+2. Copies the release (store server: `server\`; every mode: `app\`, `runtime\`, `service\`, `updater\`).
+3. Helper `Install-Updater`: copies the pinned WinSW as `service\ClixSellUpdater.exe`, writes the validated
+   definition, registers the service and verifies it runs as `NT SERVICE\ClixSellUpdater`, then grants:
+
+| Object | Right | Why |
+|---|---|---|
+| `Program Files\ClixSell\versions` | Modify | unpack new version folders (old ones are never changed) |
+| `Program Files\ClixSell` (this folder only) | Add subfolder | create the `current` link |
+| `current` link (not its target) | Delete | switch the link (the updater's own link: CREATOR OWNER) |
+| `ProgramData\ClixSell\updates` | Modify; Administrators/SYSTEM full; **server account none** | downloads, journal, lock, log |
+| `ProgramData\ClixSell\config` | Read | settings, server address |
+| `config\install-state.json` (file only) | Modify | record the installed version (rewritten in place) |
+| `HKLM\Software\ClixSell` | Query + set values | setup's downgrade guard (Build/Schema/Version) |
+| server only: `data` | Read | copy the database for the backup, read the gate token |
+| server only: `backups` | Modify | pre-update backup |
+| server only: service `ClixSellServer` | start, stop, query (`RPWPLCLORC`) | stop before / start after switching |
+
+   Never: the `keys` folder, logs, other services, LocalSystem, firewall, passwords.
+4. After setup has written its own registry record, `-Action StartUpdater` starts the service (so setup can never
+   overwrite a newer record written by the updater).
+5. Uninstall removes the updater service first, then the server service, then all version folders (program files
+   only). `C:\ProgramData\ClixSell` is never touched.
+
+Unattended TEST installs: `/VERYSILENT /SUPPRESSMSGBOXES /MODE=server|cashier [/ADMINPASSWORDFILE=] [/SERVERHOST= /SERVERPORT=]
+[/UPDATECONFIG=updater.json /UPDATETRUST=test-trust.json]`. The helper refuses a configuration whose environment is not
+`test` and a trust file with a non-test key.
+
+## 3b. Windows end-to-end test (GitHub Actions, disposable runner)
+
+`tools/windows_autoupdate_e2e/Test-AutoUpdateE2E.ps1`, job `autoupdate-e2e` (Server and Cashier). Release A is the
+real build of the commit; B/C/E are derived from it (release.json + SHA256SUMS) and signed with a throw-away TEST key
+created and deleted in the job; the feed is `python -m http.server` on 127.0.0.1. Scenarios: open shift → DEFERRED;
+recent writes → DEFERRED; gate token/403/503/reopen; A→B INSTALLED (data, keys, settings, verified byte-identical
+backup, registry, least-privilege ACLs re-checked); broken C → ROLLED_BACK and never retried; simulated power failure
+(journal STOPPING) → repaired at start-up; broken schema-raising E → FAILED_NEEDS_ATTENTION, server left stopped, setup
+of an older release refused; cashier: production config → DISABLED (no request), waits for the server build, then
+INSTALLED; uninstall keeps store data byte-identical. The test machine shortens the server's quiet period to 15 s
+through the service environment (test only). No release E performs a real migration (its server is deliberately broken).
+
 ## 4. Known limits / blocked (documented, not worked around)
 
 1. **No production signing key** — owner creates it offline (`keygen --environment production`), keeps the private
    key off GitHub/CI, and its PUBLIC key is added to `trusted-keys.json` in an approved change. Until then
    production updates are impossible by design.
-2. **Updater not wired into the installer** — needs an owner decision: a `ClixSellUpdater` service (LocalSystem,
-   because it must stop/start services and write Program Files) or a scheduled task; check interval; the
-   installer change. Nothing installs it today.
-3. **Cashier computers cannot learn the server build**: `/api/health` deliberately reveals no version and the
-   readiness endpoint is loopback-only, so cashier updates always wait (WAIT_FOR_SERVER, fail closed) until an
-   owner-approved way to publish the server build on the store network exists.
+2. **Updater wired into the installer** (section 3a) with a virtual account, not LocalSystem. Verified only on
+   GitHub's disposable Windows runners; not yet on a real store computer or with antivirus other than Defender.
+3. **Cashier compatibility**: solved with `GET /api/system/compatibility` (reveals only the product and build).
 4. **Whether a migration actually ran** is not observed by the updater (no SQLite driver); any schema increase is
    treated as "possibly migrated" (no auto rollback). Restoring the backup is a manual, support-led step.
-5. **Readiness race**: a sale started between the readiness check and the stop is finished by Spring's graceful
-   shutdown (30 s); a request arriving after that fails and the app shows an error (the cart is kept client-side).
+5. **Readiness race**: fixed by the update gate (check + write refusal in one locked step). A write refused with
+   503 `UPDATE_IN_PROGRESS` saved nothing; the app shows the server's message and the cart stays in the app.
+   Requests already running when the gate closes are finished by Spring's graceful shutdown (WinSW stop timeout 45 s).
 6. **Installer record**: `ClixSell_Setup.exe` refuses older builds/schemas using HKLM\Software\ClixSell `Build`/`Schema`.
    The updater writes `Schema` BEFORE a schema-raising version can start (aborts if it cannot) and
    Version/VersionDir/Build/Schema after a verified update (reg.exe, 64-bit view) — tested with a fake; real
-   registry writes need Windows with administrator rights (the future updater service).
+   registry writes are granted to the updater service by setup (QueryValues + SetValue on that key only).
 7. **App/server API compatibility** across one release (old app → new server) must be maintained by releases.
 
 ## 5. Release pipeline

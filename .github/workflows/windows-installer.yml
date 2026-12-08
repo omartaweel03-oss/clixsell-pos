@@ -8,6 +8,7 @@ on:
     branches:
       - feature/windows-installer-pa23    # initial testing only; main is NOT a trigger
       - feature/auto-update               # auto-update development (builds and tests only)
+      - feature/auto-update-installer     # updater in ClixSell_Setup.exe + Windows end-to-end update tests
   workflow_dispatch: {}                   # manual runs (the button appears once this file is on the default branch)
 
 permissions:
@@ -126,7 +127,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows_release\Build-ClixSellRelease.ps1 -Revision $env:GITHUB_SHA -OutputRoot C:\ClixSell\release
           if ($LASTEXITCODE -ne 0) { throw "release build failed ($LASTEXITCODE)" }
 
-      - name: Verify the release (layout 2, every SHA-256, expected commit)
+      - name: Verify the release (layout 3 with the updater, every SHA-256, expected commit)
         shell: pwsh
         run: |
           $rel = @(Get-ChildItem C:\ClixSell\release -Directory -Filter 'ClixSell-Release-*')
@@ -303,3 +304,53 @@ jobs:
           path: |
             ${{ env.RC_DIR }}\*.zip
             ${{ env.RC_DIR }}\*.zip.sha256
+
+  autoupdate-e2e:
+    # A DISPOSABLE GitHub-hosted Windows VM (never the owner's computer, never a store): installs the TEST BUILD
+    # silently and runs real updates through the installed ClixSellUpdater service from a local test feed
+    # (127.0.0.1), signed with a throw-away TEST key created and deleted inside the test.
+    name: Auto-update end-to-end on a disposable Windows runner (${{ matrix.mode }})
+    needs: windows-installer
+    runs-on: windows-2022
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [Server, Cashier]
+    steps:
+      - name: Checkout (test script only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+
+      - name: Download the TEST BUILD installer of this commit
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell_Setup-TEST-BUILD-${{ github.sha }}
+          path: ${{ runner.temp }}\setup
+
+      - name: Download the release package of this commit (release A of the test)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell-ReleaseCandidate-UNSIGNED-${{ github.sha }}
+          path: ${{ runner.temp }}\rc
+
+      - name: End-to-end update test (${{ matrix.mode }})
+        shell: pwsh
+        run: |
+          $setup = @(Get-ChildItem "$env:RUNNER_TEMP\setup" -Recurse -Filter 'ClixSell_Setup.exe')[0].FullName
+          $zip = @(Get-ChildItem "$env:RUNNER_TEMP\rc" -Filter '*.zip')[0].FullName
+          python --version
+          pwsh -NoProfile -File tools\windows_autoupdate_e2e\Test-AutoUpdateE2E.ps1 -Mode ${{ matrix.mode }} -Installer $setup -ReleaseZip $zip -WorkDir "$env:RUNNER_TEMP\e2e"
+          if ($LASTEXITCODE -ne 0) { throw "auto-update end-to-end test (${{ matrix.mode }}) failed" }
+
+      - name: Upload the end-to-end report and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: ClixSell-AutoUpdate-E2E-${{ matrix.mode }}-${{ github.sha }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\e2e\E2E-*.txt
+            ${{ runner.temp }}\e2e\setup-*.log
+            C:\ProgramData\ClixSell\updates\updater.log
+            C:\ProgramData\ClixSell\logs\setup-*.log

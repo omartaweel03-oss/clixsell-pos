@@ -74,6 +74,7 @@ class AutoUpdateScenariosTest {
         assertEquals(TestKit.OLD_DIR, s.previousVersionDir());
         assertEquals("127.0.0.1", s.raw().get("bindAddress"), "installer settings are kept");
         assertEquals(List.of("stop", "start"), k.service.calls);
+        assertEquals(List.of("close 15m"), k.probe.gateCalls, "new writes were blocked before the server was stopped");
         assertEquals(List.of("Installed=" + r.versionDir() + "/101/V10"), k.registry, "the installer's downgrade guard is kept current");
         // data preserved: database and key untouched, previous version folder kept for rollback
         assertArrayEquals(TestKit.DB, Files.readAllBytes(k.dataDir.resolve("data/clixsell.db")));
@@ -257,6 +258,7 @@ class AutoUpdateScenariosTest {
             assertOutcome(Outcome.DEFERRED, res);
             assertTrue(res.detail().contains(reason));
             assertTrue(k.service.calls.isEmpty(), "the server is never stopped while unsafe");
+            assertFalse(k.probe.gateCalls.contains("open"), "a refused gate was never closed");
             assertUntouched(k);
         }
         // the server not answering the readiness check is also "not safe" (fail closed)
@@ -276,6 +278,7 @@ class AutoUpdateScenariosTest {
         k.service.stopWorks = false;
         assertOutcome(Outcome.ABORTED, k.orchestrator("test").runOnce());
         assertUntouched(k);
+        assertEquals(List.of("close 15m", "open"), k.probe.gateCalls, "sales are allowed again when the server keeps running");
         try (Stream<Path> b = Files.list(k.dataDir.resolve("backups"))) {
             assertEquals(0, b.count(), "no backup or switch after a failed stop");
         }

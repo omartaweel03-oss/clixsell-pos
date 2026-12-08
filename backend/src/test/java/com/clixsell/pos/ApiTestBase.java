@@ -35,6 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "clixsell.fx.reference-provider=TEST", // synthetic reference rates only (the official provider is unverified)
         "clixsell.sync.scheduler=false", // the uploader is called directly by its tests
         "clixsell.sync.private-key-file=test-sync/store.key", // created and removed by SyncUploaderTest
+        "clixsell.update.gate-token-file=test-update/update-gate.token", // automatic-update gate (UpdateGateApiTest)
         "clixsell.system-admin.password=" + ApiTestBase.SYSADMIN_PASSWORD
 })
 @AutoConfigureMockMvc

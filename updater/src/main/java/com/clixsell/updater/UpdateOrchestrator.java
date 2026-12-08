@@ -37,6 +37,8 @@ public final class UpdateOrchestrator {
     public record Layout(Path appDir, Path dataDir) {
         Path versions() { return appDir.resolve("versions"); }
         Path installState() { return dataDir.resolve("config").resolve("install-state.json"); }
+        Path installStatePending() { return updates().resolve("install-state.pending.json"); }
+        Path gateToken() { return dataDir.resolve("data").resolve("update-gate.token"); }
         Path updates() { return dataDir.resolve("updates"); }
         Path downloads() { return updates().resolve("downloads"); }
         Path journalFile() { return updates().resolve("journal.json"); }
@@ -51,6 +53,9 @@ public final class UpdateOrchestrator {
             return new Timeouts(Duration.ofSeconds(90), Duration.ofSeconds(60), Duration.ofSeconds(180), Duration.ofSeconds(2));
         }
     }
+
+    /** How long the server refuses new writes while the updater stops it (it restarts long before). */
+    static final Duration GATE_LEASE = Duration.ofMinutes(15);
 
     private final Layout layout;
     private final Feed feed;
@@ -119,7 +124,7 @@ public final class UpdateOrchestrator {
     }
 
     private Result check() throws Exception {
-        InstalledState installed = InstalledState.read(layout.installState());
+        InstalledState installed = InstalledState.read(layout.installState(), layout.installStatePending());
         String current = pointer.target();
         if (!installed.versionDir().equals(current)) {
             throw new UpdateRejected(UpdateRejected.Code.INCONSISTENT_INSTALLATION, "install-state says " + installed.versionDir()
@@ -150,7 +155,8 @@ public final class UpdateOrchestrator {
             journal.write(e);
             return switchCashier(e, zip);
         }
-        ServerProbe.Readiness ready = probe.readiness();
+        // the gate checks "idle" and blocks new writes in ONE step, so no sale can start between the check and the stop
+        ServerProbe.Readiness ready = probe.closeGate(GATE_LEASE);
         if (!ready.safe()) return done(Outcome.DEFERRED, ready.detail() + "; will try again later");
         journal.write(e);
         return installServer(e, zip);
@@ -159,6 +165,7 @@ public final class UpdateOrchestrator {
     private Result installServer(Entry e, Path zip) throws IOException {
         e = step(e, Phase.STOPPING, "stopping the store server");
         if (!service.stop(timeouts.stop())) {
+            probe.openGate();
             service.start(timeouts.start());
             step(e, Phase.ABORTED, "the store server did not stop in time; nothing was changed");
             return done(Outcome.ABORTED, "the store server did not stop; update not installed, server left running");
@@ -230,12 +237,12 @@ public final class UpdateOrchestrator {
     }
 
     private Result finish(Entry e, Path zip) throws IOException {
-        InstalledState installed = InstalledState.read(layout.installState());
+        InstalledState installed = InstalledState.read(layout.installState(), layout.installStatePending());
         // release.json of the staged folder was verified against the signed manifest before it was renamed into place
         java.util.Map<String, Object> info = Json.parseObject(Files.readString(layout.versions().resolve(e.toDir()).resolve("release.json")));
         if (!installed.versionDir().equals(e.toDir())) {
             installed.updatedTo(String.valueOf(info.get("version")), e.toBuild(), e.toSchema(), e.toDir(),
-                    String.valueOf(info.get("sourceCommit")), now()).write(layout.installState());
+                    String.valueOf(info.get("sourceCommit")), now()).write(layout.installState(), layout.installStatePending());
         }
         registry.recordInstalled(String.valueOf(info.get("version")), e.toDir(), e.toBuild(), e.toSchema());
         UpdaterState.read(layout.stateFile()).installed(e.sequence()).write(layout.stateFile());
@@ -249,7 +256,7 @@ public final class UpdateOrchestrator {
         Entry e = journal.read();
         if (e == null || e.phase().isFinal()) return null;
         log.accept("repairing an interrupted update (phase " + e.phase() + ", " + e.fromDir() + " -> " + e.toDir() + ")");
-        boolean cashier = "cashier".equals(InstalledState.read(layout.installState()).mode());
+        boolean cashier = "cashier".equals(InstalledState.read(layout.installState(), layout.installStatePending()).mode());
         String t = pointer.target();
         switch (e.phase()) {
             case STAGED:

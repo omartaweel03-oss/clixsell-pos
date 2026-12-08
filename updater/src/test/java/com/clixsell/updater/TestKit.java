@@ -202,6 +202,7 @@ final class TestKit implements AutoCloseable {
             files.put("app/ClixSellPOS.exe", ("app " + versionDir()).getBytes(StandardCharsets.UTF_8));
             files.put("server/clixsell-backend.jar", ("server " + versionDir()).getBytes(StandardCharsets.UTF_8));
             files.put("runtime/bin/java.exe", "java".getBytes(StandardCharsets.UTF_8));
+            files.put("updater/clixsell-updater.jar", ("updater " + versionDir()).getBytes(StandardCharsets.UTF_8));
             Map<String, Object> rj = new LinkedHashMap<>();
             rj.put("product", "ClixSell POS");
             rj.put("version", version);
@@ -334,9 +335,17 @@ final class TestKit implements AutoCloseable {
             }
         }
 
+        final List<String> gateCalls = Collections.synchronizedList(new ArrayList<>());
+
         @Override
-        public Readiness readiness() {
+        public Readiness closeGate(Duration lease) {
+            gateCalls.add("close " + lease.toMinutes() + "m");
             return readiness;
+        }
+
+        @Override
+        public void openGate() {
+            gateCalls.add("open");
         }
     }
 }

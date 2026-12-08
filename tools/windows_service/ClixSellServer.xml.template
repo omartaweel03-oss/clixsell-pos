@@ -11,6 +11,9 @@
      keeps crashing stops instead of looping.
    - production profile and explicit flags OVERRIDE any machine-wide SPRING_PROFILES_ACTIVE or
      CLIXSELL_DB_CREATE (command-line arguments win over environment variables in Spring Boot).
+   - update gate token: the server writes a fresh random token there at every start; only administrators,
+     SYSTEM, this service and the ClixSellUpdater service can read the data folder. The gate itself answers
+     only 127.0.0.1/::1 (it pauses new writes while an approved update stops the server).
 -->
 <service>
   <id>ClixSellServer</id>
@@ -27,7 +30,7 @@
   </serviceaccount>
 
   <executable>{{APP_DIR}}\current\runtime\bin\java.exe</executable>
-  <arguments>-jar "{{APP_DIR}}\current\server\clixsell-backend.jar" --server.port={{PORT}} --server.address={{BIND_ADDRESS}} --spring.profiles.active=production --clixsell.demo-data=false --clixsell.db.create-if-missing=false --clixsell.system-admin.allow-demo-password=false "--clixsell.backup.dir={{DATA_DIR}}\backups" "--logging.file.name={{DATA_DIR}}\logs\server.log" --logging.logback.rollingpolicy.max-file-size=10MB --logging.logback.rollingpolicy.max-history=30 --logging.logback.rollingpolicy.total-size-cap=500MB</arguments>
+  <arguments>-jar "{{APP_DIR}}\current\server\clixsell-backend.jar" --server.port={{PORT}} --server.address={{BIND_ADDRESS}} --spring.profiles.active=production --clixsell.demo-data=false --clixsell.db.create-if-missing=false --clixsell.system-admin.allow-demo-password=false "--clixsell.backup.dir={{DATA_DIR}}\backups" "--clixsell.update.gate-token-file={{DATA_DIR}}\data\update-gate.token" "--logging.file.name={{DATA_DIR}}\logs\server.log" --logging.logback.rollingpolicy.max-file-size=10MB --logging.logback.rollingpolicy.max-history=30 --logging.logback.rollingpolicy.total-size-cap=500MB</arguments>
   <workingdirectory>{{DATA_DIR}}\data</workingdirectory>
   <hidewindow>true</hidewindow>
 

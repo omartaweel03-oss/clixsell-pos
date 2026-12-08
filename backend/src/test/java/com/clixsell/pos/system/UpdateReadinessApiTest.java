@@ -121,7 +121,7 @@ class UpdateReadinessApiTest extends ApiTestBase {
         for (String[] c : new String[][] {
                 {"POST", "/api/sales", "true"}, {"PUT", "/api/products/1", "true"}, {"PATCH", "/api/x", "true"},
                 {"DELETE", "/api/sales/suspended/3", "true"}, {"GET", "/api/sales", "false"},
-                {"POST", "/api/auth/login", "false"}, {"POST", "/api/auth/logout", "false"}, {"POST", "/r/abc", "false"}}) {
+                {"POST", "/api/auth/login", "false"}, {"POST", "/api/auth/logout", "false"}, {"POST", "/api/system/update-gate", "false"}, {"POST", "/r/abc", "false"}}) {
             r.setMethod(c[0]);
             r.setRequestURI(c[1]);
             assertThat(WriteActivityTracker.isWrite(r)).as(c[0] + " " + c[1]).isEqualTo(Boolean.parseBoolean(c[2]));

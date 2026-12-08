@@ -31,7 +31,8 @@ public final class PackageStager {
             "*.pem", "*.p12", "*.pfx", "*.jks", "receipt-link.key", "shared_preferences.json", "*.log", ".env", "settings.xml",
             "ClixSellServer.xml", "clixsell-client.json", "installation.json");
     static final List<String> REQUIRED = List.of("release.json", "SHA256SUMS", "VERSION", "app/ClixSellPOS.exe",
-            "server/clixsell-backend.jar", "runtime/bin/java.exe");
+            "server/clixsell-backend.jar", "runtime/bin/java.exe",
+            "updater/clixsell-updater.jar");   // the updater service runs current/updater: a release without it is refused
 
     private PackageStager() {
     }

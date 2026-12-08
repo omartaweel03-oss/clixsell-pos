@@ -13,6 +13,16 @@ import java.util.Map;
 public record InstalledState(String mode, String version, int build, int schema, String versionDir,
                              String previousVersionDir, Map<String, Object> raw) {
 
+    /** The installer's file; if a power failure left it unreadable, the copy the updater wrote just before. */
+    public static InstalledState read(Path file, Path pendingCopy) throws IOException {
+        try {
+            return read(file);
+        } catch (IOException | RuntimeException e) {
+            if (pendingCopy == null || !Files.exists(pendingCopy)) throw e;
+            return read(pendingCopy);
+        }
+    }
+
     public static InstalledState read(Path file) throws IOException {
         Map<String, Object> m = Json.parseObject(Files.readString(file));
         String mode = String.valueOf(m.get("mode"));
@@ -41,7 +51,19 @@ public record InstalledState(String mode, String version, int build, int schema,
         return new InstalledState(mode, newVersion, newBuild, newSchema, newVersionDir, versionDir, n);
     }
 
-    public void write(Path file) throws IOException {
-        Files2.writeAtomically(file, Json.write(raw) + "\n");
+    /**
+     * The updater may change ONLY this file in the administrators-only config folder (least privilege: no right to
+     * create or rename files there), so it is rewritten in place; the complete new content is first saved atomically
+     * as {@code pendingCopy} in the updater's own folder, from which {@link #read(Path, Path)} recovers it.
+     */
+    public void write(Path file, Path pendingCopy) throws IOException {
+        byte[] text = (Json.write(raw) + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Files2.writeAtomically(pendingCopy, text);
+        try (java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(file, java.nio.file.StandardOpenOption.CREATE,
+                java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING)) {
+            java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(text);
+            while (b.hasRemaining()) ch.write(b);
+            ch.force(true);
+        }
     }
 }

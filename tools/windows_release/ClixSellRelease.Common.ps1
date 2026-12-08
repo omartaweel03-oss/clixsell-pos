@@ -88,6 +88,12 @@ $script:RequiredServiceFiles = @(
   'service/WinSW-LICENSE.txt'
 )
 
+# Layout 3 (automatic updates) adds the updater and its service definition.
+$script:RequiredUpdaterFiles = @(
+  'updater/clixsell-updater.jar',
+  'service/ClixSellUpdater.xml.template'
+)
+
 # Names that must never appear in a release folder (databases, keys, local settings, backups, and a
 # filled-in service definition, which is machine-specific and written only by the installer).
 $script:ForbiddenReleasePatterns = @('*.db', '*.db-journal', '*.db-wal', '*.db-shm', '*.server-lock', '*.key', '*.pem',
@@ -127,6 +133,11 @@ function Test-ReleaseFolder([string]$Root) {
       if ((Test-Path -LiteralPath $repoLock) -and ((Get-Content -LiteralPath $repoLock -Raw | ConvertFrom-Json).sha256 -ne $lock.sha256)) {
         $problems.Add('service\winsw.lock.json pins a different WinSW than tools/windows_service/winsw.lock.json')
       }
+    }
+  }
+  if ((Get-ReleaseLayoutVersion $Root) -ge 3) {
+    foreach ($f in $script:RequiredUpdaterFiles) {
+      if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { $problems.Add("missing: $f") }
     }
   }
   $all = Get-ChildItem -LiteralPath $Root -Recurse -File -Force

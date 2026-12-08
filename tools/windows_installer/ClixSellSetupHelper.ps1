@@ -8,7 +8,11 @@
                           /api/health. Upgrades: graceful stop, file copy backup of the database first, and
                           switch back to the previous version if the new one does not come up (same schema only).
   -Action InstallCashier  cashier computer: app only, "current" -> this version, the server address (written
-                          only when no settings file exists yet). No service, no server, no database.
+                          only when no settings file exists yet). No store server, no database.
+  Both modes also install the automatic updater service ClixSellUpdater (NT SERVICE\ClixSellUpdater, least
+  privilege, see Install-Updater). It is stopped first whenever setup runs. Production stays switched off until an
+  approved production release key is built into the updater; -UpdateConfigFile/-UpdateTrustFile configure a TEST
+  installation (test-signed updates only).
   -Action Uninstall       stops and unregisters OUR service, removes the "current" link and the filled-in
                           service files. NEVER touches C:\ProgramData\ClixSell (database, keys, backups, settings).
   Never: deletes or overwrites a database, key, backup or existing settings file; adds firewall rules; uses
@@ -17,13 +21,15 @@
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('InstallServer', 'InstallCashier', 'Uninstall')][string]$Action,
+  [Parameter(Mandatory = $true)][ValidateSet('InstallServer', 'InstallCashier', 'StartUpdater', 'Uninstall')][string]$Action,
   [Parameter(Mandatory = $true)][string]$AppDir,
   [string]$VersionDir,
   [ValidateSet('127.0.0.1', '0.0.0.0')][string]$BindAddress = '127.0.0.1',
   [string]$PasswordFile,
   [string]$ServerHost,
-  [int]$ServerPort = 8080
+  [int]$ServerPort = 8080,
+  [string]$UpdateConfigFile,
+  [string]$UpdateTrustFile
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -121,9 +127,138 @@ function Set-ConfigAcl([bool]$WithService) {
   Write-Log 'ACL set: config (Administrators, SYSTEM full; Users read)'
 }
 
+# ── Automatic updater (ClixSellUpdater service) ─────────────────────────────────────────────────
+# Least privilege: the updater runs as the virtual account NT SERVICE\ClixSellUpdater and gets ONLY:
+#   versions\ modify (new version folders) | the program folder: add a subfolder (the "current" link) |
+#   the "current" link: delete (to switch it) | updates\ modify (its own folder) | config\install-state.json
+#   modify | HKLM\Software\ClixSell set values (the installer's downgrade guard) | server computer only:
+#   data\ read (database copy, gate token), backups\ modify, and start/stop/query of the ClixSellServer service.
+# Not: the keys folder, logs, settings files, other services, or anything as LocalSystem.
+$UpdaterId = 'ClixSellUpdater'
+$UpdaterAccount = "NT SERVICE\$UpdaterId"
+function Get-UpdaterService { Get-CimInstance Win32_Service -Filter "Name='$UpdaterId'" -ErrorAction SilentlyContinue }
+function Assert-UpdaterIsOurs($svc) {
+  $expected = Join-Path $AppDir "service\$UpdaterId.exe"
+  if ($svc -and ($svc.PathName -notlike "*$expected*")) { Fail "a service named $UpdaterId exists but runs '$($svc.PathName)': not ours, not touched" }
+}
+# Stops the updater BEFORE setup changes anything (it may be in the middle of an update; it finishes or
+# records its step, and repairs it at its next start).
+function Stop-Updater {
+  $u = Get-UpdaterService
+  if (-not $u) { return }
+  Assert-UpdaterIsOurs $u
+  if ($u.State -ne 'Stopped') { Stop-Service -Name $UpdaterId; Write-Log 'updater service stopped' }
+}
+function Invoke-Icacls([string]$Path, [string[]]$IcaclsArgs) {
+  & icacls.exe $Path @IcaclsArgs | Out-Null
+  if ($LASTEXITCODE -ne 0) { Fail "icacls $($IcaclsArgs -join ' ') failed on $Path" }
+}
+function Get-UpdaterSid { (New-Object Security.Principal.NTAccount($UpdaterAccount)).Translate([Security.Principal.SecurityIdentifier]).Value }
+
+# Test installations only: an administrator passes a test update configuration and a TEST trust file.
+function Write-UpdaterTestConfig {
+  if (-not $UpdateConfigFile) { return }
+  $cfg = Get-Content -LiteralPath $UpdateConfigFile -Raw | ConvertFrom-Json
+  $allowed = 'environment', 'channel', 'feedUrl', 'checkIntervalHours', 'initialDelaySeconds', 'deferredRetryMinutes'
+  foreach ($p in $cfg.PSObject.Properties) { if ($allowed -notcontains $p.Name) { Fail "updater configuration: unknown setting '$($p.Name)'" } }
+  if ("$($cfg.environment)" -ne 'test') { Fail 'only a TEST update configuration can be passed to setup (production needs no configuration)' }
+  if (-not $UpdateTrustFile -or -not (Test-Path -LiteralPath $UpdateTrustFile)) { Fail 'a test update configuration needs -UpdateTrustFile (test public keys)' }
+  $trust = Get-Content -LiteralPath $UpdateTrustFile -Raw | ConvertFrom-Json
+  foreach ($k in @($trust.keys)) { if ("$($k.environment)" -ne 'test') { Fail 'the trust file may contain TEST keys only' } }
+  if ((Get-Content -LiteralPath $UpdateTrustFile -Raw) -cmatch 'PRIVATE KEY|privateKey') { Fail 'the trust file looks like it contains a private key' }
+  $trustCopy = Join-Path $DataDir 'config\update-test-trust.json'
+  Copy-Item -LiteralPath $UpdateTrustFile -Destination $trustCopy -Force
+  $out = [ordered]@{}
+  foreach ($p in $cfg.PSObject.Properties) { $out[$p.Name] = $p.Value }
+  $out['testTrustFile'] = $trustCopy
+  [IO.File]::WriteAllText((Join-Path $DataDir 'config\updater.json'), ($out | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+  Write-Log "TEST update configuration written (channel $($cfg.channel), feed $($cfg.feedUrl)): this computer accepts TEST-signed updates only"
+}
+
+# Registers the updater service (if needed) and grants its rights. Call after every other ACL change.
+function Install-Updater([bool]$ServerMode) {
+  $versionRoot = Join-Path $AppDir "versions\$VersionDir"
+  . (Join-Path $versionRoot 'service\ClixSellService.Common.ps1')
+  $lock = Get-WinSWLock
+  $exeSrc = Join-Path $versionRoot "service\$ServiceId.exe"
+  if ((Get-FileHash -Algorithm SHA256 -LiteralPath $exeSrc).Hash.ToLowerInvariant() -ne $lock.sha256) { Fail "service wrapper is not the pinned $($lock.product) $($lock.version)" }
+  if (-not (Test-Path -LiteralPath (Join-Path $versionRoot 'updater\clixsell-updater.jar'))) { Fail 'this release has no updater\clixsell-updater.jar' }
+  $svcDir = Join-Path $AppDir 'service'
+  New-Item -ItemType Directory -Path $svcDir -Force | Out-Null
+  Copy-Item -LiteralPath $exeSrc -Destination (Join-Path $svcDir "$UpdaterId.exe") -Force
+  $xml = New-ClixSellUpdaterXml $AppDir $DataDir                         # throws if any safety rule fails
+  [IO.File]::WriteAllText((Join-Path $svcDir "$UpdaterId.xml"), $xml, (New-Object Text.UTF8Encoding $false))
+  $updates = Join-Path $DataDir 'updates'
+  New-Item -ItemType Directory -Path (Join-Path $updates 'logs') -Force | Out-Null
+  $u = Get-UpdaterService
+  Assert-UpdaterIsOurs $u
+  if (-not $u) {
+    & (Join-Path $svcDir "$UpdaterId.exe") install | Out-Null
+    $u = Get-UpdaterService
+    if (-not $u) { Fail 'the updater service was not registered' }
+    if ($u.StartName -ne $UpdaterAccount) { & (Join-Path $svcDir "$UpdaterId.exe") uninstall | Out-Null; Fail "the updater would run as '$($u.StartName)', not $UpdaterAccount`: removed again" }
+    Write-Log "updater service registered: StartMode $($u.StartMode), account $($u.StartName)"
+  }
+  $who = "${UpdaterAccount}"
+  # its own folder: administrators, SYSTEM and the updater only (the server account has no access)
+  Invoke-Icacls $updates @('/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', "${who}:(OI)(CI)M")
+  if (@(Get-ChildItem -LiteralPath $updates -Force).Count -gt 0) { & icacls.exe "$updates\*" /reset /T /C | Out-Null }
+  Invoke-Icacls (Join-Path $AppDir 'versions') @('/grant', "${who}:(OI)(CI)M")
+  Invoke-Icacls $AppDir @('/grant', "${who}:(AD)")                       # this folder only: may create the "current" link
+  Invoke-Icacls (Join-Path $AppDir 'current') @('/grant', "${who}:(D)", '/L')   # the link itself (not its target)
+  Invoke-Icacls (Join-Path $DataDir 'config') @('/grant', "${who}:(OI)(CI)RX")
+  # the installer's record (downgrade guard): the updater may set values, nothing else
+  $regPath = 'HKLM:\SOFTWARE\ClixSell'
+  if (-not (Test-Path -LiteralPath $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+  $acl = Get-Acl -LiteralPath $regPath
+  $rule = New-Object Security.AccessControl.RegistryAccessRule($who, 'QueryValues,SetValue,ReadKey', 'Allow')
+  $acl.AddAccessRule($rule); Set-Acl -LiteralPath $regPath -AclObject $acl
+  if ($ServerMode) {
+    Invoke-Icacls (Join-Path $DataDir 'data') @('/grant', "${who}:(OI)(CI)RX")      # database copy, gate token
+    Invoke-Icacls (Join-Path $DataDir 'backups') @('/grant', "${who}:(OI)(CI)M")    # pre-update backups
+    # start / stop / query ClixSellServer (RP start, WP stop, LC query status, LO interrogate, RC read control)
+    $sid = Get-UpdaterSid
+    $sddl = ((& sc.exe sdshow $ServiceId) | Where-Object { $_ -match '^D:' } | Select-Object -First 1)
+    if (-not $sddl) { Fail "could not read the permissions of the $ServiceId service" }
+    $sddl = "$sddl".Trim()
+    if ($sddl -notmatch [regex]::Escape(";;;$sid)")) {
+      $ace = "(A;;RPWPLCLORC;;;$sid)"
+      $new = if ($sddl.Contains('S:')) { $sddl.Replace('S:', "${ace}S:") } else { "$sddl$ace" }
+      & sc.exe sdset $ServiceId $new | Out-Null
+      if ($LASTEXITCODE -ne 0) { Fail "could not allow the updater to start/stop $ServiceId" }
+    }
+  }
+  Write-UpdaterTestConfig
+  Write-Log "updater rights granted to $who (versions, current link, updates, install record$(if ($ServerMode) { ', data read, backups, start/stop of the server' }))"
+}
+
+# After install-state.json exists: the updater may rewrite that one file, then it starts.
+# Setup starts the service only AFTER it has written its registry record (-Action StartUpdater), so an update
+# can never be overwritten by setup's own record of the older version.
+function Grant-UpdaterInstallState {
+  Invoke-Icacls (Join-Path $DataDir 'config\install-state.json') @('/grant', "${UpdaterAccount}:M")
+}
+
+function Remove-Updater {
+  $u = Get-UpdaterService
+  if ($u) {
+    Assert-UpdaterIsOurs $u
+    if ($u.State -ne 'Stopped') { Stop-Service -Name $UpdaterId; Write-Log 'updater service stopped' }
+    $exe = Join-Path $AppDir "service\$UpdaterId.exe"
+    if (Test-Path -LiteralPath $exe) { & $exe uninstall | Out-Null } else { & sc.exe delete $UpdaterId | Out-Null }
+    for ($i = 0; $i -lt 20 -and (Get-UpdaterService); $i++) { Start-Sleep -Seconds 1 }
+    Write-Log "updater service unregistered: $(-not (Get-UpdaterService))"
+  }
+  foreach ($f in "service\$UpdaterId.xml", "service\$UpdaterId.exe") {
+    $p = Join-Path $AppDir $f
+    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
+  }
+}
+
 # ── Uninstall ───────────────────────────────────────────────────────────────────────────────────
 if ($Action -eq 'Uninstall') {
   Write-Log "uninstall (ProgramData is never touched)"
+  Remove-Updater                                                          # first: it must not start an update now
   $svc = Get-OurService
   if ($svc) {
     Assert-ServiceIsOurs $svc
@@ -143,11 +278,22 @@ if ($Action -eq 'Uninstall') {
   exit 0
 }
 
+if ($Action -eq 'StartUpdater') {
+  $u = Get-UpdaterService
+  if (-not $u) { Fail 'the updater service is not installed' }
+  Assert-UpdaterIsOurs $u
+  if ($u.StartName -ne $UpdaterAccount) { Fail "the updater runs as '$($u.StartName)', not $UpdaterAccount" }
+  Start-Service -Name $UpdaterId
+  Write-Log "updater service started (first check after its start-up delay, then every few hours; production stays off until a production key is approved)"
+  exit 0
+}
+
 # ── Common install checks ───────────────────────────────────────────────────────────────────────
 if (-not $VersionDir) { Fail '-VersionDir missing' }
 $newInfo = Read-ReleaseInfo $VersionDir
 if (-not $newInfo) { Fail "release.json missing in versions\$VersionDir" }
 foreach ($d in 'config', 'logs') { New-Item -ItemType Directory -Path (Join-Path $DataDir $d) -Force | Out-Null }
+Stop-Updater                                                              # before anything changes
 $state = Read-State
 Write-Log "$Action $($newInfo.version)+$($newInfo.build) commit $($newInfo.sourceCommit) schema $($newInfo.schemaLatest); previous: $(if ($state) { $state.versionDir } else { 'none' })"
 
@@ -164,9 +310,11 @@ if ($Action -eq 'InstallCashier') {
     Write-ClientConfigIfMissing @{ mode = 'cashier'; serverUrl = "http://$($ServerHost):$ServerPort/api" }
   }
   Set-ConfigAcl $false
+  Install-Updater $false
   Save-State @{ mode = 'cashier'; version = $newInfo.version; build = [int]$newInfo.build; schema = (Get-SchemaNumber $newInfo);
     versionDir = $VersionDir; sourceCommit = $newInfo.sourceCommit; installedAt = (Get-Date).ToString('s') }
-  Write-Log 'cashier installation done (no service, no server, no database)'
+  Grant-UpdaterInstallState
+  Write-Log 'cashier installation done (app and updater; no store server, no database)'
   exit 0
 }
 
@@ -261,8 +409,9 @@ if (-not (Test-Path -LiteralPath $db)) {
   Write-Log "existing store database kept: $db"
 }
 
-foreach ($d in 'data', 'keys', 'backups', 'logs', 'updates') { Set-RestrictedAcl (Join-Path $DataDir $d) }
+foreach ($d in 'data', 'keys', 'backups', 'logs') { Set-RestrictedAcl (Join-Path $DataDir $d) }
 Set-ConfigAcl $true
+Install-Updater $true                                                     # after the ACLs above (they reset folders)
 Write-ClientConfigIfMissing @{ mode = 'store-server'; serverUrl = "http://127.0.0.1:$Port/api"; server = @{ autoStart = $false } }
 
 Start-Service -Name $ServiceId
@@ -280,5 +429,6 @@ if (-not (Wait-Health $Port 180)) {
 Save-State @{ mode = 'server'; version = $newInfo.version; build = [int]$newInfo.build; schema = (Get-SchemaNumber $newInfo);
   versionDir = $VersionDir; previousVersionDir = $previousDir; bindAddress = $BindAddress; sourceCommit = $newInfo.sourceCommit;
   installedAt = (Get-Date).ToString('s') }
+Grant-UpdaterInstallState
 Write-Log "store server ready: http://127.0.0.1:$Port/api/health = UP"
 exit 0

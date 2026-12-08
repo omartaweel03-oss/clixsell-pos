@@ -271,7 +271,7 @@ void main() {
           'The service checks accepted store data inside the program folder.',
         ),
       );
-      expect(build, contains('layoutVersion = 2'));
+      expect(build, contains('layoutVersion = 3'));
       // no developer-specific paths
       expect(
         RegExp(r'C:\\Users\\', caseSensitive: false).hasMatch(build),

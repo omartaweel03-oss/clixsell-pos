@@ -11,3 +11,6 @@ jdk.crypto.ec
 jdk.localedata
 # Extended character sets (e.g. windows-1256) if a file or request names one: same as the full JDK.
 jdk.charsets
+# java.net.http: the HTTP client of the automatic updater (updater/clixsell-updater.jar runs on this runtime;
+# jdeps only analyses the backend). Checked at build time with "clixsell-updater.jar selftest".
+java.net.http

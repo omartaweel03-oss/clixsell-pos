@@ -2,7 +2,7 @@
 .SYNOPSIS
   ClixSell POS - builds the TEST-BUILD Windows installer ClixSell_Setup.exe from a verified release folder (P-A2.3).
 .DESCRIPTION
-  1. Verifies the release folder with the release rules (layout 2 with service files, every SHA-256,
+  1. Verifies the release folder with the release rules (layout 3 with service and updater files, every SHA-256,
      no database / key / log / local settings file).
   2. Takes version, build, source commit and schema from its release.json (nothing typed by hand).
   3. Finds Inno Setup 6.3+ (ISCC.exe) and compiles tools\windows_installer\ClixSell.iss with those values.
@@ -26,7 +26,7 @@ Write-Step '1/4 Verifying the release folder'
 $ReleasePath = (Resolve-Path -LiteralPath $ReleasePath).Path
 $problems = Test-ReleaseFolder $ReleasePath
 if ($problems.Count -gt 0) { Stop-Build "The release folder is not valid:`n  $($problems -join "`n  ")" }
-if ((Get-ReleaseLayoutVersion $ReleasePath) -lt 2) { Stop-Build 'This release has no Windows service files (layout 1). Build a release from P-A2.2 S2 or newer.' }
+if ((Get-ReleaseLayoutVersion $ReleasePath) -lt 3) { Stop-Build 'This release has no automatic updater (layout 1 or 2). Build a release from this branch or newer.' }
 $info = Get-Content -LiteralPath (Join-Path $ReleasePath 'release.json') -Raw | ConvertFrom-Json
 $version = "$($info.version)"; $build = [int]$info.build; $commit = "$($info.sourceCommit)"; $short = $commit.Substring(0, 7)
 $schema = [int]("$($info.schemaLatest)" -replace '[^0-9]', '')

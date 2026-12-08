@@ -24,8 +24,9 @@ import java.util.Map;
  *   verify   --manifest FILE --sig FILE --trust FILE --environment E --channel C
  *   verify-package  (verify's options) --package ZIP --work EMPTY-DIR
  *            the full check an installation makes: signature, package hash, extraction, every file in SHA256SUMS
- * Store computer (as the future updater service):
- *   status | recover | run-once   --app-dir DIR --data-dir DIR
+ * Store computer (the ClixSellUpdater service runs "service"):
+ *   service | status | recover | run-once   --app-dir DIR --data-dir DIR
+ *   selftest     proves this Java runtime has what the updater needs (Ed25519, HTTP client)
  * </pre>
  * Exit codes: 0 ok / nothing to do, 2 usage, 3 rejected or deferred, 4 needs attention, 5 error.
  */
@@ -49,6 +50,8 @@ public final class Main {
                 case "sign": return sign(o);
                 case "verify": return verify(o);
                 case "verify-package": return verifyPackage(o);
+                case "selftest": return selftest();
+                case "service": return service(o);
                 case "status":
                 case "recover":
                 case "run-once": return store(args[0], o);
@@ -160,25 +163,36 @@ public final class Main {
         return 0;
     }
 
+    private static UpdateOrchestrator orchestrator(UpdateOrchestrator.Layout layout, UpdaterConfig cfg, java.util.function.Consumer<String> log) {
+        Downloader dl = new Downloader(Downloader.defaultClient(), 5, Duration.ofSeconds(10), d -> Thread.sleep(d.toMillis()));
+        return new UpdateOrchestrator(layout, cfg.feed(), new ManifestVerifier(cfg.trust(), cfg.environment(), cfg.channel()),
+                dl, CurrentPointer.forPlatform(layout.appDir()), new ServiceControl.Sc("ClixSellServer"),
+                new ServerProbe.Http(cfg.localServer(), layout.gateToken()),
+                () -> cfg.storeServerApi() == null ? null : ServerProbe.Http.serverBuild(cfg.storeServerApi()),
+                InstallRegistry.forPlatform(), Clock.systemUTC(), UpdateOrchestrator.Timeouts.production(),
+                d -> Thread.sleep(d.toMillis()), log);
+    }
+
     private static int store(String cmd, Map<String, String> o) throws Exception {
         UpdateOrchestrator.Layout layout = new UpdateOrchestrator.Layout(Path.of(need(o, "app-dir")), Path.of(need(o, "data-dir")));
         UpdaterConfig cfg = UpdaterConfig.read(layout.dataDir());
         if (cmd.equals("status")) {
             System.out.println("installation: " + Files.readString(layout.installState()).trim());
             System.out.println("updater: environment " + cfg.environment() + ", channel " + cfg.channel() + ", trusted keys "
-                    + cfg.trust().count(cfg.environment()));
+                    + cfg.trust().count(cfg.environment()) + (cfg.updatesEnabled() ? "" : " (automatic updates DISABLED)")
+                    + ", check every " + cfg.checkInterval().toMinutes() + " min");
             UpdateJournal.Entry j = new UpdateJournal(layout.journalFile()).read();
             System.out.println("last update: " + (j == null ? "none" : j.phase() + " " + j.fromDir() + " -> " + j.toDir() + ": " + j.message()));
             return 0;
         }
-        Downloader dl = new Downloader(Downloader.defaultClient(), 5, Duration.ofSeconds(10), d -> Thread.sleep(d.toMillis()));
-        UpdateOrchestrator u = new UpdateOrchestrator(layout, cfg.feed(), new ManifestVerifier(cfg.trust(), cfg.environment(), cfg.channel()),
-                dl, CurrentPointer.forPlatform(layout.appDir()), new ServiceControl.Sc("ClixSellServer"), new ServerProbe.Http(cfg.localServer()),
-                () -> null /* cashier computers: the server build is not published (see docs/AUTO_UPDATE.md) */, InstallRegistry.forPlatform(),
-                Clock.systemUTC(), UpdateOrchestrator.Timeouts.production(), d -> Thread.sleep(d.toMillis()), UpdaterLog.to(layout.dataDir()));
+        UpdateOrchestrator u = orchestrator(layout, cfg, UpdaterLog.to(layout.dataDir()));
         UpdateOrchestrator.Result r = cmd.equals("recover") ? u.recover() : u.runOnce();
         System.out.println(r.outcome() + ": " + r.detail());
-        switch (r.outcome()) {
+        return exitCode(r.outcome());
+    }
+
+    static int exitCode(UpdateOrchestrator.Outcome o) {
+        switch (o) {
             case NO_UPDATE:
             case INSTALLED:
             case ROLLED_BACK: return 0;
@@ -186,6 +200,53 @@ public final class Main {
             case ERROR: return 5;
             default: return 3;
         }
+    }
+
+    /** Exit code that asks Windows (service recovery) to start the updater again: used to load a newly installed updater. */
+    static final int RESTART_FOR_NEW_UPDATER = 75;
+
+    /**
+     * The ClixSellUpdater service: repairs an interrupted update, then checks every checkIntervalHours (default 6,
+     * with up to 10 % random spread so the stores do not all ask at once); a deferred update (open shift, recent
+     * sales) is retried after deferredRetryMinutes. Production stays idle while no production key is approved.
+     */
+    private static int service(Map<String, String> o) throws Exception {
+        UpdateOrchestrator.Layout layout = new UpdateOrchestrator.Layout(Path.of(need(o, "app-dir")), Path.of(need(o, "data-dir")));
+        java.util.function.Consumer<String> log = UpdaterLog.to(layout.dataDir());
+        ServiceLoop loop = new ServiceLoop(() -> {
+            UpdaterConfig cfg = UpdaterConfig.read(layout.dataDir());
+            return new ServiceLoop.Settings(cfg.updatesEnabled(), cfg.environment(), cfg.checkInterval(), cfg.initialDelay(), cfg.deferredRetry(),
+                    () -> orchestrator(layout, cfg, log));
+        }, log, new java.util.Random());
+        Thread main = Thread.currentThread();
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            loop.stop();
+            try {
+                main.join(100_000);   // let a running step finish (the journal repairs anything cut short)
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        return loop.run();
+    }
+
+    /** Fails (exit 5) when the runtime lacks a module the updater needs. */
+    private static int selftest() throws Exception {
+        KeyPair kp = ReleaseSigning.newKeyPair();
+        TrustStore t = new TrustStore();
+        t.add(kp.getPublic(), "test", null);
+        byte[] data = "selftest".getBytes(StandardCharsets.UTF_8);
+        byte[] sig = ReleaseSigning.sign(data, kp.getPrivate(), TrustStore.keyId(kp.getPublic()));
+        java.security.Signature v = java.security.Signature.getInstance("Ed25519");
+        v.initVerify(kp.getPublic());
+        v.update(data);
+        if (!v.verify(java.util.Base64.getDecoder().decode((String) Json.parseObject(new String(sig, StandardCharsets.UTF_8)).get("signature")))) {
+            throw new IllegalStateException("Ed25519 verification failed");
+        }
+        java.net.http.HttpClient.newHttpClient();
+        java.util.zip.ZipInputStream.class.getName();
+        System.out.println("OK updater " + UpdatePolicy.UPDATER_VERSION + " on Java " + Runtime.version() + ": Ed25519, SHA-256, HTTP client, ZIP");
+        return 0;
     }
 
     private static int usage() {

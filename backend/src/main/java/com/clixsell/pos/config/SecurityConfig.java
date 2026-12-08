@@ -74,6 +74,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
                         // automatic updates: answers only the local machine (checked in UpdateReadinessController)
                         .requestMatchers(HttpMethod.GET, "/api/system/update-readiness").permitAll()
+                        // automatic updates: loopback + token file (checked in UpdateGateController)
+                        .requestMatchers(HttpMethod.POST, "/api/system/update-gate").permitAll()
+                        // automatic updates: release build for cashier computers (no data)
+                        .requestMatchers(HttpMethod.GET, "/api/system/compatibility").permitAll()
                         // A6: the customer's read-only receipt page (an unguessable link; rate-limited)
                         .requestMatchers(HttpMethod.GET, "/r/*").permitAll()
                         // Own password (Settings → Profile): admins only. Cashier passwords

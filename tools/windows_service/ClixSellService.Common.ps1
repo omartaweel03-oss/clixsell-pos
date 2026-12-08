@@ -7,6 +7,9 @@ $script:ServiceAccount   = 'NT SERVICE\ClixSellServer'      # virtual account: l
 $script:ServiceTemplate  = Join-Path $PSScriptRoot 'ClixSellServer.xml.template'
 $script:WinSWLockFile    = Join-Path $PSScriptRoot 'winsw.lock.json'
 $script:AllowedBindings  = @('127.0.0.1', '0.0.0.0')         # this computer only / store network (+ firewall rule)
+$script:UpdaterId        = 'ClixSellUpdater'
+$script:UpdaterAccount   = 'NT SERVICE\ClixSellUpdater'     # virtual account: least privilege, no password
+$script:UpdaterTemplate  = Join-Path $PSScriptRoot 'ClixSellUpdater.xml.template'
 
 function Get-WinSWLock { Get-Content -LiteralPath $script:WinSWLockFile -Raw | ConvertFrom-Json }
 
@@ -77,7 +80,8 @@ function Test-ClixSellServiceXml([string]$Xml, [string]$AppDir, [string]$DataDir
   if ($actions.Count -lt 1 -or $actions.Count -gt 4 -or $actions[-1] -ne 'none') { $p.Add('onfailure must be 1-4 entries ending with action="none" (bounded restarts)') }
   $args0 = & $text 'arguments'
   foreach ($need in @('--spring.profiles.active=production', '--clixsell.demo-data=false', '--clixsell.db.create-if-missing=false',
-      '--clixsell.system-admin.allow-demo-password=false', "-jar `"$AppDir\current\server\clixsell-backend.jar`"")) {
+      '--clixsell.system-admin.allow-demo-password=false', "-jar `"$AppDir\current\server\clixsell-backend.jar`"",
+      "`"--clixsell.update.gate-token-file=$DataDir\data\update-gate.token`"")) {
     if (-not $args0.Contains($need)) { $p.Add("arguments must contain $need") }
   }
   if ($args0 -notmatch '--server\.address=(127\.0\.0\.1|0\.0\.0\.0)(\s|$)') { $p.Add('arguments must bind to 127.0.0.1 or 0.0.0.0') }
@@ -87,5 +91,45 @@ function Test-ClixSellServiceXml([string]$Xml, [string]$AppDir, [string]$DataDir
   if ($envs['CLIXSELL_DB_PATH'] -ne "$DataDir\data\clixsell.db") { $p.Add("CLIXSELL_DB_PATH must be $DataDir\data\clixsell.db") }
   if ($envs['CLIXSELL_RECEIPT_KEY_FILE'] -ne "$DataDir\keys\receipt-link.key") { $p.Add("CLIXSELL_RECEIPT_KEY_FILE must be $DataDir\keys\receipt-link.key") }
   if ((& $text 'logpath') -ne "$DataDir\logs") { $p.Add("logpath must be $DataDir\logs") }
+  , $p
+}
+
+# The automatic updater's service definition (filled + validated). Throws when anything is wrong.
+function New-ClixSellUpdaterXml([string]$AppDir, [string]$DataDir) {
+  $AppDir = $AppDir.TrimEnd('\'); $DataDir = $DataDir.TrimEnd('\')
+  $inputProblems = Test-ClixSellServiceInputs $AppDir $DataDir '127.0.0.1' 8080
+  if ($inputProblems.Count -gt 0) { throw "Updater service settings refused:`n  $($inputProblems -join "`n  ")" }
+  $xml = Get-Content -LiteralPath $script:UpdaterTemplate -Raw
+  $xml = $xml.Replace('{{APP_DIR}}', [Security.SecurityElement]::Escape($AppDir)).Replace('{{DATA_DIR}}', [Security.SecurityElement]::Escape($DataDir))
+  $problems = @(Test-ClixSellUpdaterXml $xml $AppDir $DataDir)
+  if ($problems.Count -gt 0) { throw "The updater service definition failed its checks:`n  $($problems -join "`n  ")" }
+  $xml
+}
+
+# Safety rules of the updater service. Returns a list of problems (empty = valid).
+function Test-ClixSellUpdaterXml([string]$Xml, [string]$AppDir, [string]$DataDir) {
+  $p = New-Object Collections.Generic.List[string]
+  if ($Xml -match '\{\{') { $p.Add('a placeholder was not filled in') }
+  $def = [regex]::Replace($Xml, '<!--[\s\S]*?-->', '')
+  try { [xml]$doc = $Xml } catch { $p.Add("not well-formed XML: $($_.Exception.Message)"); return , $p }
+  $s = $doc.service
+  $text = { param($name) $n = $s.SelectSingleNode($name); if ($n) { $n.InnerText.Trim() } else { $null } }
+  if ((& $text 'id') -ne $script:UpdaterId) { $p.Add("id must be $($script:UpdaterId)") }
+  $acct = $s.SelectSingleNode('serviceaccount')
+  $who = ''
+  if ($acct) {
+    $d = $acct.SelectSingleNode('domain'); $u = $acct.SelectSingleNode('user')
+    if ($d -and $u) { $who = "$($d.InnerText.Trim())\$($u.InnerText.Trim())" }
+  }
+  if ($who -ne $script:UpdaterAccount) { $p.Add("serviceaccount must be $($script:UpdaterAccount) (never LocalSystem), not '$who'") }
+  if ($def -match '(?i)<password') { $p.Add('a password element is not allowed') }
+  if ((& $text 'executable') -ne "$AppDir\current\runtime\bin\java.exe") { $p.Add("executable must be $AppDir\current\runtime\bin\java.exe") }
+  $a = & $text 'arguments'
+  if ($a -ne "-Xmx128m -jar `"$AppDir\current\updater\clixsell-updater.jar`" service --app-dir `"$AppDir`" --data-dir `"$DataDir`"") { $p.Add("unexpected arguments: $a") }
+  if ((& $text 'workingdirectory') -ne "$DataDir\updates") { $p.Add("workingdirectory must be $DataDir\updates") }
+  if ((& $text 'logpath') -ne "$DataDir\updates\logs") { $p.Add("logpath must be $DataDir\updates\logs") }
+  $actions = @($s.SelectNodes('onfailure') | ForEach-Object { $_.GetAttribute('action') })
+  if ($actions.Count -lt 2 -or $actions[0] -ne 'restart' -or $actions[-1] -ne 'none') { $p.Add('onfailure must restart first (new updater) and end with action="none"') }
+  if (@($s.SelectNodes('env')).Count -gt 0) { $p.Add('no environment variables are allowed in the updater definition') }
   , $p
 }

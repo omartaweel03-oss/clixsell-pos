@@ -8,14 +8,14 @@ import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.function.Consumer;
 
-/** One line per event in ProgramData\ClixSell\logs/updater.log (no secrets are ever passed to it). */
+/** One line per event in ProgramData/ClixSell/updates/updater.log (no secrets are ever passed to it). */
 final class UpdaterLog {
 
     private UpdaterLog() {
     }
 
     static Consumer<String> to(Path dataDir) {
-        Path file = dataDir.resolve("logs").resolve("updater.log");
+        Path file = dataDir.resolve("updates").resolve("updater.log");
         return line -> {
             String l = Instant.now() + " " + line;
             System.out.println(l);

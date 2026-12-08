@@ -165,6 +165,26 @@ try {
   if ($jars[0].LastWriteTime -lt $started) { Stop-Build 'The backend JAR is older than this build: refusing to use it.' }
   Add-Check 'Backend JAR built from the same commit' "$($jars[0].Name), tests: $backendTests"
 
+  # automatic updater from the same commit, built and tested with the same pinned Maven wrapper
+  if (-not (Test-Path (Join-Path $src 'updater\pom.xml'))) { Stop-Build "Commit $short has no updater\ (made before the auto-update work): build a newer commit." }
+  Push-Location (Join-Path $src 'backend')
+  try {
+    $updArgs = @('-B', '-ntp', '-f', '..\updater\pom.xml', 'clean', 'package')
+    if ($SkipBackendTests) { $updArgs += '-DskipTests' }
+    $oldPref = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+      & .\mvnw.cmd @updArgs 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath (Join-Path $work 'maven-updater.log')
+      $updExit = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $oldPref }
+    if ($updExit -ne 0) { Stop-Build "Updater build/tests failed (exit code $updExit). Log: $work\maven-updater.log" }
+  } finally { Pop-Location }
+  $updaterJar = Join-Path $src 'updater\target\clixsell-updater.jar'
+  if (-not (Test-Path -LiteralPath $updaterJar) -or (Get-Item -LiteralPath $updaterJar).LastWriteTime -lt $started) { Stop-Build 'updater\target\clixsell-updater.jar was not built by this build.' }
+  $updLog = Get-Content (Join-Path $work 'maven-updater.log') -Raw
+  $updLine = ([regex]::Matches($updLog, 'Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)\s*$', 'Multiline') | Select-Object -Last 1)
+  $updaterTests = if ($SkipBackendTests) { 'SKIPPED (-SkipBackendTests, DEV build)' } elseif ($updLine) { "run $($updLine.Groups[1].Value), failures $($updLine.Groups[2].Value), skipped $($updLine.Groups[4].Value)" } else { 'unknown' }
+  Add-Check 'Updater JAR built from the same commit' "clixsell-updater.jar, tests: $updaterTests"
+
   # ── 4. Flutter Windows app from the same commit ──────────────────────────────────────────
   Write-Step '4/9 Building the Windows app (flutter build windows --release)'
   Push-Location $src
@@ -291,6 +311,10 @@ try {
     if (-not $problem) { $problem = Test-RuntimeWithBackend $runtime 'full' }
   }
   if ($problem) { Stop-Build "The backend does not run with the bundled runtime: $problem" }
+  # the updater runs on the same runtime: it must have Ed25519 and the HTTP client
+  $selftest = Invoke-Capture (Join-Path $runtime 'bin\java.exe') @('-jar', $updaterJar, 'selftest')
+  if ($selftest.Code -ne 0 -or $selftest.Output -notmatch 'OK updater') { Stop-Build "The updater does not run with the bundled runtime: $($selftest.Output)" }
+  Add-Check 'Updater self-test with the bundled runtime' (@($selftest.Output.Split("`n") | Where-Object { $_ -like 'OK updater*' })[0])
   Copy-Item $runtime (Join-Path $staging 'runtime') -Recurse
   if (-not (Test-Path (Join-Path $staging 'runtime\bin\javaw.exe'))) { Stop-Build 'runtime\bin\javaw.exe missing (needed to run without a console window).' }
   # only "module@version" lines (a JAVA_TOOL_OPTIONS notice on stderr is not a module)
@@ -307,6 +331,8 @@ try {
   Write-Step '6/9 Copying the app, the configuration templates and the service files'
   Copy-Item -Path (Join-Path $release '*') -Destination (Join-Path $staging 'app') -Recurse
   Copy-Item -Path (Join-Path $PSScriptRoot 'templates\*') -Destination (Join-Path $staging 'config')
+  New-Item -ItemType Directory -Path (Join-Path $staging 'updater') | Out-Null
+  Copy-Item -LiteralPath $updaterJar -Destination (Join-Path $staging 'updater\clixsell-updater.jar')
   Add-Check 'App and templates copied' "$(@(Get-ChildItem (Join-Path $staging 'app') -Recurse -File).Count) app files"
 
   # service files: taken from the SAME commit (worktree), WinSW verified against the pinned lock
@@ -332,7 +358,7 @@ try {
   $svcOut = Join-Path $staging 'service'
   New-Item -ItemType Directory -Path $svcOut | Out-Null
   Copy-Item -LiteralPath $winswFile -Destination (Join-Path $svcOut 'ClixSellServer.exe')
-  foreach ($f in 'ClixSellServer.xml.template', 'ClixSellService.Common.ps1', 'New-ClixSellServiceConfig.ps1', 'winsw.lock.json') {
+  foreach ($f in 'ClixSellServer.xml.template', 'ClixSellUpdater.xml.template', 'ClixSellService.Common.ps1', 'New-ClixSellServiceConfig.ps1', 'winsw.lock.json') {
     Copy-Item -LiteralPath (Join-Path $svcSrc $f) -Destination (Join-Path $svcOut $f)
   }
   Copy-Item -LiteralPath (Join-Path $svcSrc $lock.licenseFile) -Destination (Join-Path $svcOut 'WinSW-LICENSE.txt')
@@ -343,7 +369,8 @@ try {
   $refused = $false
   try { $null = New-ClixSellServiceXml 'C:\Program Files\ClixSell' 'C:\Program Files\ClixSell\data' '127.0.0.1' 8080 } catch { $refused = $true }
   if (-not $refused) { Stop-Build 'The service checks accepted store data inside the program folder.' }
-  Add-Check 'Service files (WinSW + production template)' "$($lock.product) $($lock.version) sha256 $winswHash, Authenticode: $winswSig; template valid (127.0.0.1 and 0.0.0.0), unsafe input refused"
+  $null = New-ClixSellUpdaterXml 'C:\Program Files\ClixSell' 'C:\ProgramData\ClixSell'
+  Add-Check 'Service files (WinSW + production template)' "$($lock.product) $($lock.version) sha256 $winswHash, Authenticode: $winswSig; templates valid (server 127.0.0.1 and 0.0.0.0, updater), unsafe input refused"
 
   # ── 7. Notices, version information ──────────────────────────────────────────────────────
   Write-Step '7/9 Writing notices and version information'
@@ -374,7 +401,9 @@ try {
     runtime = [ordered]@{ implementor = $runtimeImplementor; version = $runtimeJavaVersion; mode = $runtimeMode; reason = $runtimeReason; modules = @($runtimeModules) }
     backendJar = [ordered]@{ file = 'server/clixsell-backend.jar'; sha256 = (Get-Sha256 (Join-Path $staging 'server\clixsell-backend.jar')); tests = $backendTests }
     app = [ordered]@{ file = 'app/ClixSellPOS.exe'; sha256 = (Get-Sha256 (Join-Path $staging 'app\ClixSellPOS.exe')) }
-    layoutVersion = 2
+    layoutVersion = 3
+    updater = [ordered]@{ file = 'updater/clixsell-updater.jar'; sha256 = (Get-Sha256 (Join-Path $staging 'updater\clixsell-updater.jar')); tests = $updaterTests
+      service = 'ClixSellUpdater'; account = 'NT SERVICE\ClixSellUpdater'; template = 'service/ClixSellUpdater.xml.template' }
     service = [ordered]@{ id = 'ClixSellServer'; account = 'NT SERVICE\ClixSellServer'; wrapper = "$($lock.product) $($lock.version)"
       file = 'service/ClixSellServer.exe'; sha256 = $winswHash; size = $winswSize; authenticode = "$winswSig"; license = $lock.license
       template = 'service/ClixSellServer.xml.template' }
@@ -385,7 +414,7 @@ try {
     "product=ClixSell POS", "version=$version", "build=$buildNumber", "channel=$channel",
     "commit=$commit", "describe=$describe", "schema=V$schema",
     "runtime=$runtimeImplementor $runtimeJavaVersion ($runtimeMode)", "flutter=$flutterVersion",
-    "service=ClixSellServer ($($lock.product) $($lock.version), NT SERVICE\ClixSellServer)", "layout=2",
+    "service=ClixSellServer ($($lock.product) $($lock.version), NT SERVICE\ClixSellServer)", "updater=ClixSellUpdater (NT SERVICE\ClixSellUpdater)", "layout=3",
     "built_utc=$($releaseInfo.builtAtUtc)"
   ) -join "`r`n"
   Write-Utf8NoBom (Join-Path $staging 'VERSION') ($versionText + "`r`n")

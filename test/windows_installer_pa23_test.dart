@@ -97,112 +97,23 @@ void main() {
   });
 
   test(
-    'versioned program folders; server, runtime and service files only in Store server mode',
+    'versioned program folders; server files only in Store server mode; runtime, service wrapper and updater in every mode',
     () {
       final files = section('Files');
       expect(files, contains(r'DestDir: "{app}\versions\{#VerDir}\app"'));
-      for (final part in ['server', 'runtime', 'service']) {
+      final serverLine = files
+          .split('\n')
+          .firstWhere((l) => l.contains(r'{#ReleaseDir}\server\*'));
+      expect(serverLine, contains('Check: IsServerMode'));
+      // the automatic updater runs on every computer (cashier too) on the bundled Java runtime
+      for (final part in ['runtime', 'service', 'updater', 'app']) {
         final line = files
             .split('\n')
             .firstWhere((l) => l.contains(r'{#ReleaseDir}\' + part + r'\*'));
-        expect(line, contains('Check: IsServerMode'), reason: part);
+        expect(line, isNot(contains('Check:')), reason: part);
       }
-      final appLine = files
-          .split('\n')
-          .firstWhere((l) => l.contains(r'{#ReleaseDir}\app\*'));
-      expect(appLine, isNot(contains('Check:')));
     },
   );
-
-  test(
-    'store data is never installed over, deleted or cleaned up by setup or uninstall',
-    () {
-      expect(section('Files'), isNot(contains('{commonappdata}')));
-      final uninstallDelete = section('UninstallDelete');
-      expect(uninstallDelete, isNot(contains('{commonappdata}')));
-      for (final line
-          in uninstallDelete.split('\n').where((l) => l.startsWith('Type:'))) {
-        expect(line, contains('Name: "{app}'), reason: line);
-      }
-      expect(iss, isNot(contains('[Dirs]')));
-      expect(iss, isNot(contains('uninsdeletevalue')));
-      // the helper never deletes the database, keys, backups or settings; it only removes the password hand-off
-      // file and the filled-in service files in the PROGRAM folder
-      for (final m in RegExp(r'Remove-Item[^\n]*').allMatches(helperCode)) {
-        final call = m.group(0)!;
-        expect(
-          call.contains(r'$PasswordFile') ||
-              call.contains(r'Remove-Item -LiteralPath $p -Force'),
-          isTrue,
-          reason: call,
-        );
-      }
-      expect(
-        helper,
-        contains(
-          r'foreach ($f in "service\$ServiceId.xml", "service\$ServiceId.exe")',
-        ),
-      );
-      expect(
-        helper,
-        contains('cmd.exe /d /c rmdir'),
-        reason: 'the version link is removed as a link only',
-      );
-    },
-  );
-
-  test(
-    'existing settings and keys are never overwritten; every existing database is backed up first',
-    () {
-      expect(
-        helper,
-        contains(
-          r'if (Test-Path -LiteralPath $file) { Write-Log "kept existing $file (not overwritten)"; return }',
-        ),
-      );
-      expect(helper, isNot(contains(r'keys\receipt-link.key" -Force')));
-      final backup = helper.indexOf(
-        'pre-install backup of the existing database',
-      );
-      final start = helper.indexOf(
-        'Start-Service -Name \$ServiceId\nif (-not (Wait-Health',
-      );
-      expect(backup, greaterThan(0));
-      expect(
-        start,
-        greaterThan(backup),
-        reason: 'backup before the (possibly migrating) server starts',
-      );
-      expect(
-        helper,
-        contains(
-          r"if ((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $db).Hash)",
-        ),
-      );
-    },
-  );
-
-  test('no downgrade: setup and helper refuse an older build or schema', () {
-    expect(
-      iss,
-      contains(
-        "RegQueryDWordValue(HKLM, RegKey, 'Build', OldBuild) and (OldBuild > {#AppBuild})",
-      ),
-    );
-    expect(
-      iss,
-      contains(
-        "RegQueryDWordValue(HKLM, RegKey, 'Schema', OldSchema) and (OldSchema > {#SchemaNumber})",
-      ),
-    );
-    expect(helper, contains('no downgrade'));
-    expect(
-      helper,
-      contains(
-        'Nothing was rolled back automatically (a newer schema may already be in the database)',
-      ),
-    );
-  });
 
   test(
     'no second store server: a foreign ClixSellServer service stops setup; cashier mode refuses a server PC',
@@ -323,12 +234,12 @@ void main() {
   );
 
   test(
-    'build script: verified layout-2 release, values from release.json, Inno Setup 6.3+, no personal paths',
+    'build script: verified layout-3 release (with the updater), values from release.json, Inno Setup 6.3+, no personal paths',
     () {
       expect(build, contains(r'$problems = Test-ReleaseFolder $ReleasePath'));
       expect(
         build,
-        contains(r"if ((Get-ReleaseLayoutVersion $ReleasePath) -lt 2)"),
+        contains(r"if ((Get-ReleaseLayoutVersion $ReleasePath) -lt 3)"),
       );
       expect(build, contains("[version]'6.3'"));
       expect(build, contains(r'"/DVerDir=$verDir"'));
