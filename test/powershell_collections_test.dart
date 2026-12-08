@@ -209,4 +209,25 @@ void main() {
       }
     },
   );
+
+  test(
+    r'"$name:" in a string is a drive-qualified variable in PowerShell: use "${name}:" (parse error in 5.1)',
+    () {
+      final bad = RegExp(
+        r'\$(?!env:|script:|global:|using:|local:|private:)[A-Za-z_][A-Za-z0-9_]*:(?![:\\/])',
+      );
+      for (final f in scripts) {
+        final lines = f.readAsLinesSync();
+        for (var i = 0; i < lines.length; i++) {
+          final code = lines[i].trimLeft();
+          if (code.startsWith('#')) continue;
+          expect(
+            bad.hasMatch(lines[i]),
+            isFalse,
+            reason: '${f.path}:${i + 1}: ${lines[i].trim()}',
+          );
+        }
+      }
+    },
+  );
 }

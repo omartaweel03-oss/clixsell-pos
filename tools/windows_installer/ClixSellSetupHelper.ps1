@@ -370,7 +370,7 @@ if (-not $svc) {
   & (Join-Path $svcDir "$ServiceId.exe") install | Out-Null
   $svc = Get-OurService
   if (-not $svc) { Fail 'the service was not registered' }
-  if ($svc.StartName -ne "NT SERVICE\$ServiceId") { & (Join-Path $svcDir "$ServiceId.exe") uninstall | Out-Null; Fail "the service would run as '$($svc.StartName)', not NT SERVICE\$ServiceId: removed again" }
+  if ($svc.StartName -ne "NT SERVICE\$ServiceId") { & (Join-Path $svcDir "$ServiceId.exe") uninstall | Out-Null; Fail "the service would run as '$($svc.StartName)', not NT SERVICE\${ServiceId}: removed again" }
   Write-Log "service registered: StartMode $($svc.StartMode), account $($svc.StartName)"
 }
 
