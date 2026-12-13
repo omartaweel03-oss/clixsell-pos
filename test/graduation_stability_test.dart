@@ -152,6 +152,42 @@ void main() {
   );
 
   test(
+    'M-02: setup verifies exactly the release files it installs in the version folder',
+    () {
+      final m = RegExp(
+        r"\$InstalledReleaseFiles = '([^']+)'",
+      ).firstMatch(helper);
+      expect(m, isNotNull);
+      final installed = RegExp(m!.group(1)!);
+      final files = iss.substring(
+        iss.indexOf('[Files]'),
+        iss.indexOf('[Icons]'),
+      );
+      final sources = RegExp(
+        r'Source: "\{#ReleaseDir\}\\([^"*]+?)(\\\*)?"; DestDir: "\{app\}\\versions\\',
+      ).allMatches(files).toList();
+      expect(sources.length, greaterThanOrEqualTo(8));
+      for (final s in sources) {
+        final rel = s.group(1)!.replaceAll(r'\', '/');
+        final sample = s.group(2) != null ? '$rel/sub/file.bin' : rel;
+        expect(
+          installed.hasMatch(sample),
+          isTrue,
+          reason: '$sample is installed, so it must be verified',
+        );
+      }
+      // release files setup does not install are not demanded from the installed folder
+      for (final notInstalled in [
+        'BUILD-VERIFICATION.txt',
+        'config/README.txt',
+        'config/clixsell-client.cashier.json',
+      ]) {
+        expect(installed.hasMatch(notInstalled), isFalse, reason: notInstalled);
+      }
+    },
+  );
+
+  test(
     'H-05: failures after the server was stopped are recovered; cancelled setup restarts the services',
     () {
       expect(helper, contains('function Invoke-FailureRecovery'));

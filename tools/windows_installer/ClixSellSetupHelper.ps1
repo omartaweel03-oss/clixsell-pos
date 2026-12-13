@@ -215,6 +215,7 @@ function Resolve-FailedJournal {
 
 # M-02: version folders are immutable (setup copies a file only when it is missing). The folder must match its own
 # SHA256SUMS: a damaged folder is reported, never half replaced while a program runs from it.
+$InstalledReleaseFiles = '^((app|server|runtime|service|updater)/.+|VERSION|release\.json|SHA256SUMS|THIRD-PARTY-NOTICES\.txt)$'
 function Test-VersionFolder([string]$Dir, [bool]$ServerMode) {
   $root = Join-Path $AppDir "versions\$Dir"
   $sums = Join-Path $root 'SHA256SUMS'
@@ -223,6 +224,8 @@ function Test-VersionFolder([string]$Dir, [bool]$ServerMode) {
   foreach ($line in [IO.File]::ReadAllLines($sums)) {
     if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { continue }
     $rel = $Matches[2]; $want = $Matches[1]
+    # exactly what ClixSell.iss [Files] puts in versions\<dir>; release-only files (config templates, build notes) are not installed
+    if ($rel -notmatch $InstalledReleaseFiles) { continue }
     $f = Join-Path $root ($rel -replace '/', '\')
     if (-not (Test-Path -LiteralPath $f)) {
       if (-not $ServerMode -and $rel.StartsWith('server/')) { continue }   # cashier computers get no server program
