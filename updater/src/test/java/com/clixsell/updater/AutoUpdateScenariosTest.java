@@ -87,9 +87,10 @@ class AutoUpdateScenariosTest {
             Path dir = backups.get(0);
             assertFalse(dir.getFileName().toString().endsWith(".incomplete"));
             assertArrayEquals(TestKit.DB, Files.readAllBytes(dir.resolve("clixsell.db")));
-            assertTrue(Files.exists(dir.resolve("clixsell.db-wal")));
             Map<String, Object> rec = Json.parseObject(Files.readString(dir.resolve("BACKUP.json")));
             assertEquals(Files2.sha256(TestKit.DB), ((Map<?, ?>) rec.get("sha256")).get("clixsell.db"));
+            assertEquals("ok (fake)", rec.get("integrityCheck"), "M-04: the COPY passed SQLite's integrity check");
+            assertEquals(List.of("clixsell.db"), k.integrityChecked);
         }
         // the download lived in updates\downloads (not in data\) and is removed after success
         try (Stream<Path> d = Files.list(k.dataDir.resolve("updates/downloads"))) {

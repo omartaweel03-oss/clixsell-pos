@@ -18,6 +18,10 @@ public final class UpdaterLock implements AutoCloseable {
         AlreadyRunning() {
             super("another ClixSell updater is already running on this computer");
         }
+
+        AlreadyRunning(String detail) {
+            super(detail);
+        }
     }
 
     private final FileChannel channel;
@@ -30,7 +34,15 @@ public final class UpdaterLock implements AutoCloseable {
 
     public static UpdaterLock acquire(Path file) throws IOException, AlreadyRunning {
         Files.createDirectories(file.getParent());
-        FileChannel ch = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        FileChannel ch;
+        try {
+            ch = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        } catch (java.nio.file.AccessDeniedException e) {
+            throw e;
+        } catch (java.nio.file.FileSystemException e) {
+            // Windows: ClixSell setup holds the file without sharing while it installs (M-03)
+            throw new AlreadyRunning("the update lock is held by another program (ClixSell setup?): " + e.getReason());
+        }
         FileLock l;
         try {
             l = ch.tryLock();

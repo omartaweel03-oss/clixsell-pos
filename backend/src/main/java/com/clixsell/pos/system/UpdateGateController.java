@@ -33,7 +33,11 @@ import java.util.Map;
  * updater). So a cashier logged into the server computer cannot block sales. Without a configured token file the
  * gate does not exist (404) and the updater does not update (fail closed).</p>
  *
- * <pre>{"action":"close","leaseSeconds":900}  -> 200 {"closed":true}  | 409 {"closed":false,"reasons":[...]}
+ * <p>{@code quietSeconds} (optional) may only SHORTEN the configured quiet period, never below
+ * {@value #MIN_QUIET_SECONDS} s: setup, run by an administrator who is at the store, uses it so a manual upgrade waits
+ * one minute after the last sale instead of ten. Open shifts and writes in progress are always refused.</p>
+ *
+ * <pre>{"action":"close","leaseSeconds":900[,"quietSeconds":60]}  -> 200 {"closed":true}  | 409 {"closed":false,"reasons":[...]}
  * {"action":"open"}                        -> 200 {"closed":false}</pre>
  */
 @RestController
@@ -41,6 +45,7 @@ public class UpdateGateController {
 
     private static final Logger log = LoggerFactory.getLogger(UpdateGateController.class);
     static final long MAX_LEASE_SECONDS = 1800;
+    static final long MIN_QUIET_SECONDS = 30;
 
     private final WriteActivityTracker activity;
     private final UpdateReadinessController readiness;
@@ -95,11 +100,13 @@ public class UpdateGateController {
         if (!"close".equals(action)) return ResponseEntity.badRequest().build();
         long lease = body.get("leaseSeconds") instanceof Number n ? n.longValue() : 900;
         lease = Math.max(60, Math.min(MAX_LEASE_SECONDS, lease));
-        List<String> reasons = activity.tryCloseGate(Duration.ofSeconds(lease), Duration.ofSeconds(readiness.quietSeconds()),
-                readiness::openShifts);
+        long quiet = readiness.quietSeconds();
+        if (body.get("quietSeconds") instanceof Number q) quiet = Math.min(quiet, Math.max(MIN_QUIET_SECONDS, q.longValue()));
+        List<String> reasons = activity.tryCloseGate(Duration.ofSeconds(lease), Duration.ofSeconds(quiet), readiness::openShifts);
         out.put("closed", reasons.isEmpty());
         out.put("reasons", reasons);
         out.put("leaseSeconds", lease);
+        out.put("quietSeconds", quiet);
         if (reasons.isEmpty()) log.info("update gate CLOSED for {} s: new writes are refused until the update ends", lease);
         return reasons.isEmpty() ? ResponseEntity.ok(out) : ResponseEntity.status(409).body(out);
     }

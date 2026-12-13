@@ -4,11 +4,17 @@
 .DESCRIPTION
   Installs ClixSell_Setup.exe silently (TEST update configuration), then drives REAL updates through the installed
   ClixSellUpdater service (NT SERVICE\ClixSellUpdater) from a local test feed (http://127.0.0.1 only):
-    -Mode Server : open shift -> deferred; gate refuses writes; success A->B with data, keys and backups checked;
-                   broken release -> automatic rollback; power-failure recovery (journal); schema-raising broken
-                   release -> stopped + needs attention (no downgrade), older setup refused; uninstall keeps data.
+    -Mode Server : open shift -> deferred; manual setup refused while a shift is open (M-01); failed setup restores
+                   the running installation (H-05); same-version setup with an interrupted update repaired first,
+                   no file replaced, folder + database backup verified (M-02/M-03/M-04); gate refuses writes;
+                   success A->B with data, keys and backups checked, updater service repointed to B (H-01);
+                   broken release -> automatic rollback; power-failure recovery (journal); missing "current" link
+                   repaired by the updater (H-01); schema-raising broken release -> stopped, HELD (server refuses
+                   to start), needs attention (no downgrade), older setup refused, then resolved by an
+                   administrator with "resolve --action restore-backup" (H-02); uninstall keeps data.
     -Mode Cashier: production configuration -> updater DISABLED (no request); test configuration -> waits for a
-                   compatible store server (fake server reports its build) -> then installs; uninstall.
+                   compatible store server (fake server reports its build) -> then installs (updater repointed);
+                   missing "current" link repaired (H-01); uninstall.
   Every update package is signed with a THROW-AWAY TEST key created here and deleted at the end. Release B/C/... are
   derived from the real release A (release.json changed, SHA256SUMS regenerated): only TEST installations accept them.
   NEVER run this on a real store computer: it installs services and writes C:\Program Files and C:\ProgramData.
@@ -41,7 +47,7 @@ $KeyDir = Join-Path $WorkDir 'throwaway-test-key'
 New-Item -ItemType Directory -Path $KeyDir -Force | Out-Null
 $Report = Join-Path $WorkDir "E2E-$Mode.txt"
 
-function Note([string]$t) { $l = "$(Get-Date -Format 'HH:mm:ss') $t"; Write-Host $l; $script:Results.Add($l) }
+function Note([string]$t) { $noteLine = "$(Get-Date -Format 'HH:mm:ss') $t"; Write-Host $noteLine; $script:Results.Add($noteLine) }
 function Pass([string]$t) { Note "PASS  $t" }
 function Check([bool]$ok, [string]$t) { if ($ok) { Pass $t } else { Note "FAIL  $t"; $script:Failures++ } }
 function Must([bool]$ok, [string]$t) { if ($ok) { Pass $t } else { Note "FAIL  $t (cannot continue)"; $script:Failures++; throw "E2E stopped: $t" } }
@@ -137,7 +143,7 @@ function Invoke-ServiceCheck([int]$TimeoutSeconds = 900) {
       if ($new[$i] -match '^\S+ (next check in|restarting the updater service|automatic updates are DISABLED)') {
         $outcome = $null
         for ($j = $i - 1; $j -gt $startIdx; $j--) {
-          if ($new[$j] -match '^\S+ (NO_UPDATE|REJECTED|DEFERRED|INSTALLED|ROLLED_BACK|ABORTED|FAILED_NEEDS_ATTENTION|BUSY|ERROR): (.*)$') { $outcome = $new[$j]; break }
+          if ($new[$j] -match '^\S+ (NO_UPDATE|REJECTED|DEFERRED|INSTALLED|ROLLED_BACK|ABORTED|FAILED_NEEDS_ATTENTION|BUSY|ERROR|REPAIRED|RESOLVED): (.*)$') { $outcome = $new[$j]; break }
         }
         if ($new[$i] -match 'DISABLED') { $outcome = $new[$i] }
         $new | ForEach-Object { Write-Host "    updater: $_" }
@@ -193,6 +199,26 @@ function Show-Diagnostics {
   if (Test-Path $j) { Write-Host "== journal"; Get-Content $j | Out-Host }
 }
 
+# Starts the (stopped) updater service and returns its "start-up repair: <OUTCOME>" line.
+function Start-UpdaterAndRepair([int]$Seconds = 300) {
+  $before = @(Get-LogLines).Count
+  Start-Service ClixSellUpdater
+  for ($i = 0; $i -lt $Seconds; $i += 3) {
+    Start-Sleep -Seconds 3
+    $l = @(Get-LogLines | Select-Object -Skip $before | Where-Object { $_ -match 'start-up repair: ' })
+    if ($l.Count) { Get-LogLines | Select-Object -Skip $before | ForEach-Object { Write-Host "    updater: $_" }; return $l[0] }
+  }
+  throw 'the updater logged no start-up repair'
+}
+function Get-UpdaterXml { Get-Content -Raw -LiteralPath (Join-Path $AppDir 'service\ClixSellUpdater.xml') }
+function Test-UpdaterRunsFrom([string]$VerDir) {
+  $x = Get-UpdaterXml
+  ($x -match [regex]::Escape("\versions\$VerDir\runtime\bin\java.exe")) -and ($x -match [regex]::Escape("\versions\$VerDir\updater\clixsell-updater.jar")) -and ($x -notmatch '\\current\\')
+}
+function Get-JournalPhase { $j = Join-Path $DataDir 'updates\journal.json'; if (Test-Path -LiteralPath $j) { "$((Get-Content -Raw $j | ConvertFrom-Json).phase)" } else { '' } }
+function Remove-CurrentLink { & cmd.exe /d /c rmdir (Join-Path $AppDir 'current') | Out-Null }
+function Get-SetupHelperLog { $f = Join-Path $DataDir 'logs\setup-latest.log'; if (Test-Path -LiteralPath $f) { Get-Content -Raw -LiteralPath $f } else { '' } }
+
 function Write-UpdaterConfig([string]$Path, [string]$Environment = 'test') {
   Write-Utf8 $Path (@{ environment = $Environment; channel = 'test'; feedUrl = "http://127.0.0.1:$FeedPort/"; checkIntervalHours = 6; initialDelaySeconds = 5; deferredRetryMinutes = 30 } | ConvertTo-Json)
 }
@@ -209,6 +235,11 @@ function Test-LeastPrivilege([bool]$ServerMode) {
   Check ($cfg -notmatch 'ClixSellUpdater:\(OI\)\(CI\)\(M\)|ClixSellUpdater:\(OI\)\(CI\)\(F\)') 'updater cannot change the settings folder (read only)'
   $upd = (& icacls.exe (Join-Path $DataDir 'updates')) -join "`n"
   Check ($upd -notmatch 'ClixSellServer') 'the store server has no access to the updater folder'
+  $svcAcl = (& icacls.exe (Join-Path $AppDir 'service')) -join "`n"
+  Check ($svcAcl -notmatch 'ClixSellUpdater') 'updater cannot create files in the service folder (it may change only its own definition file)'
+  $own = (& icacls.exe (Join-Path $AppDir 'service\ClixSellUpdater.xml')) -join "`n"
+  Check ($own -match 'ClixSellUpdater:\(M\)') 'updater may modify its own service definition (to run a newly installed updater)'
+  Check (-not (Test-Path -LiteralPath (Join-Path $AppDir 'current.new'))) 'no leftover current.new link'
   $acl = Get-Acl -Path 'HKLM:\SOFTWARE\ClixSell'
   $regRules = @($acl.Access | Where-Object { "$($_.IdentityReference)" -eq 'NT SERVICE\ClixSellUpdater' })
   Check ($regRules.Count -ge 1 -and -not ($regRules | Where-Object { "$($_.RegistryRights)" -match 'FullControl|Delete|ChangePermissions|TakeOwnership' })) "updater may only set values of HKLM\Software\ClixSell ($(($regRules | ForEach-Object { $_.RegistryRights }) -join ', '))"
@@ -253,6 +284,7 @@ try {
     Must (Wait-Health) 'store server healthy after setup'
     Check ((Get-CurrentDir) -eq $DirA) "current -> $DirA"
     Check ((Get-Service ClixSellUpdater).Status -eq 'Running') 'updater service running after setup'
+    Check (Test-UpdaterRunsFrom $DirA) "updater service runs from versions\$DirA (not through current) (H-01)"
     Test-LeastPrivilege $true
     $status = (& (Join-Path $AppDir 'current\runtime\bin\java.exe') -jar (Join-Path $AppDir 'current\updater\clixsell-updater.jar') status --app-dir $AppDir --data-dir $DataDir) -join "`n"
     Write-Host $status
@@ -290,6 +322,14 @@ try {
     Check ((Get-CurrentDir) -eq $DirA -and (Get-Health) -eq 'UP') 'deferred: still on A, server running (sales not interrupted)'
     $w = Invoke-WebRequest -Method Post "$Api/products" -Headers $AH -ContentType 'application/json' -Body '{"name":"E2E Juice","barcode":"4006381333948","category":"beverages","sellingPrice":3,"quantity":5,"minStock":1,"supplierName":"E2E Supplier"}' -SkipHttpErrorCheck
     Check ($w.StatusCode -eq 201) "a refused update leaves the write gate open (new product: HTTP $($w.StatusCode))"
+    # M-01: a MANUAL setup respects the open shift exactly like an automatic update (refused before any file changes)
+    $dbHash = Sha (Join-Path $DataDir 'data\clixsell.db')
+    $code = Install-Setup @('/MODE=server') 'A-same-version-open-shift'
+    Check ($code -ne 0) "manual setup with an OPEN cash shift is refused (exit $code) (M-01)"
+    Check ((Get-SetupHelperLog) -match 'close all open cash shifts') 'setup log names the reason: close the open cash shifts'
+    Check ((Get-Health) -eq 'UP' -and (Get-CurrentDir) -eq $DirA) 'store server kept running on A (sales not interrupted)'
+    Check ((Get-Service ClixSellUpdater).Status -eq 'Running') 'updater service running again after the refused setup'
+    Check ((Sha (Join-Path $DataDir 'data\clixsell.db')) -eq $dbHash) 'database untouched by the refused setup'
     Invoke-RestMethod -Method Post "$Api/shifts/$($shift.shiftId)/close" -Headers $AH -ContentType 'application/json' -Body '{"countedCash":100,"note":"E2E test: one cash sale before the count"}' | Out-Null
     Pass 'cash shift closed'
 
@@ -319,6 +359,37 @@ try {
     Check ($g.StatusCode -eq 200) 'update gate opens again'
     Start-Sleep -Seconds 20
 
+    # H-05: setup fails AFTER it stopped the server (a machine-wide variable the helper refuses) -> previous installation running again
+    [Environment]::SetEnvironmentVariable('CLIXSELL_DB_PATH', 'C:\e2e-not-used.db', 'Machine')
+    try { $code = Install-Setup @('/MODE=server') 'A-fails-after-stop' } finally { [Environment]::SetEnvironmentVariable('CLIXSELL_DB_PATH', $null, 'Machine') }
+    Check ($code -eq 8) "setup reports the failed configuration (exit $code)"
+    Check ((Get-SetupHelperLog) -match 'recovery: previous store server started') 'setup recovered the previous installation itself (H-05)'
+    Check ((Wait-Health 240) -and (Get-CurrentDir) -eq $DirA) 'store server running again on A after the failed setup (not left stopped)'
+    Check ((Get-Service ClixSellUpdater).Status -eq 'Running') 'updater service running again after the failed setup'
+    $AH = @{ Authorization = "Bearer $(& $login)" }
+    $w = Invoke-WebRequest -Method Post "$Api/products" -Headers $AH -ContentType 'application/json' -Body '{"name":"E2E After Failed Setup","barcode":"4006381333962","category":"beverages","sellingPrice":1,"quantity":1,"minStock":1,"supplierName":"E2E Supplier"}' -SkipHttpErrorCheck
+    Check ($w.StatusCode -eq 201) "sales/writes work after the failed setup (HTTP $($w.StatusCode))"
+    Start-Sleep -Seconds 20
+
+    # M-03 + M-02 + M-04: same-version setup while an automatic update is recorded as interrupted
+    Stop-Service ClixSellUpdater
+    $journal = [ordered]@{ phase = 'STOPPING'; fromDir = $DirA; toDir = '1.0.8-d8d8d8d'; fromBuild = [int]$InfoA.build; toBuild = [int]$InfoA.build + 8
+      fromSchema = $SchemaA; toSchema = $SchemaA; sequence = 8; backup = $null; message = 'E2E: interrupted before setup'; at = (Get-Date).ToUniversalTime().ToString('o') }
+    Write-Utf8 (Join-Path $DataDir 'updates\journal.json') ($journal | ConvertTo-Json)
+    $jar = Join-Path $AppDir "versions\$DirA\server\clixsell-backend.jar"
+    $jarHash = Sha $jar; $jarTime = (Get-Item -LiteralPath $jar).LastWriteTimeUtc
+    $code = Install-Setup @('/MODE=server') 'A-same-version-repair'
+    Check ($code -eq 0) "same-version setup (repair) succeeds (exit $code)"
+    Check ((Get-JournalPhase) -eq 'ABORTED') "the interrupted automatic update was repaired by setup first (journal $(Get-JournalPhase)) (M-03)"
+    $hl = Get-SetupHelperLog
+    Check ((Sha $jar) -eq $jarHash -and (Get-Item -LiteralPath $jar).LastWriteTimeUtc -eq $jarTime) 'no program file of the installed version was replaced (M-02)'
+    Check ($hl -match 'verified against its SHA256SUMS') 'version folder verified against SHA256SUMS'
+    Check ($hl -match 'pre-install backup checked by SQLite: OK integrity ok') 'pre-install database backup passed SQLite integrity_check (M-04)'
+    Check ((Wait-Health) -and (Get-CurrentDir) -eq $DirA) 'store server healthy on A after the repair setup'
+    $AH = @{ Authorization = "Bearer $(& $login)" }
+    Check ((Invoke-RestMethod "$Api/products/$($prod.productId)" -Headers $AH).name -eq 'E2E Water') 'data intact after the repair setup'
+    Start-Sleep -Seconds 20
+
     # 4. success A -> B  (backups\update-<from>-to-<to>-<time>\clixsell.db + BACKUP.json)
     $dbBefore = Sha (Join-Path $DataDir 'data\clixsell.db')
     $r = Invoke-ServiceCheck
@@ -330,6 +401,10 @@ try {
     Check ((Get-Reg 'VersionDir') -eq $B.VerDir -and [int](Get-Reg 'Build') -eq $B.Build) "registry (setup's downgrade guard): VersionDir $(Get-Reg 'VersionDir'), Build $(Get-Reg 'Build')"
     Check ([int](Invoke-RestMethod "$Api/system/compatibility").build -eq $B.Build) 'compatibility endpoint reports build B'
     Check (Test-Path -LiteralPath (Join-Path $AppDir "versions\$DirA\server\clixsell-backend.jar")) 'previous version folder kept unchanged'
+    Check (Test-UpdaterRunsFrom $B.VerDir) "updater service definition repointed to versions\$($B.VerDir) (the new updater runs after the restart)"
+    Check ((Get-Content -Raw $UpdLog) -match 'backup copy|verified backup') 'verified database backup logged'
+    $bkJson = @(Get-ChildItem (Join-Path $DataDir 'backups') -Recurse -Filter 'BACKUP.json' | Where-Object { $_.Directory.Name -like "update-*-to-$($B.VerDir)-*" })
+    Check ($bkJson.Count -ge 1 -and ((Get-Content -Raw $bkJson[0].FullName | ConvertFrom-Json).integrityCheck -match '^integrity ok')) "update backup checked by SQLite integrity_check (M-04)"
     $AH = @{ Authorization = "Bearer $(& $login)" }
     $p = Invoke-RestMethod "$Api/products/$($prod.productId)" -Headers $AH
     Check ($p.name -eq 'E2E Water') 'product created before the update is still there (database preserved)'
@@ -374,6 +449,16 @@ try {
     Check (@(Get-LogLines | Select-Object -Skip $before | Where-Object { $_ -match 'start-up repair: ABORTED' }).Count -eq 1) 'interrupted update repaired at start-up (ABORTED, previous version restarted)'
     Check ((Wait-Health 120) -and (Get-CurrentDir) -eq $B.VerDir) 'store server running on B after the repair'
 
+    # H-01: the "current" link is gone (power cut between removing and renaming it): the updater, which runs from
+    # its own version folder, still starts and puts it back, then starts the store server
+    Stop-Service ClixSellUpdater
+    Stop-Service ClixSellServer
+    Remove-CurrentLink
+    Check (-not (Test-Path -LiteralPath (Join-Path $AppDir 'current'))) 'current link removed (simulated power cut)'
+    $rep = Start-UpdaterAndRepair
+    Check ($rep -match 'start-up repair: REPAIRED') "updater started without the current link and repaired it ($rep) (H-01)"
+    Check ((Wait-Health 180) -and (Get-CurrentDir) -eq $B.VerDir) 'current -> B again and the store server running'
+
     # 7. broken release that raises the schema -> no automatic downgrade: stopped, needs attention, installer refuses older
     $E = New-Variant 'E' '1.0.3' ([int]$InfoA.build + 3) ('e3' + ('0' * 38)) ($SchemaA + 1) -BrokenServer
     Publish $E 3
@@ -388,6 +473,40 @@ try {
     Check ($r -match 'FAILED_NEEDS_ATTENTION') "automatic updates stay off until a person acts ($r)"
     $code = Install-Setup @('/MODE=server') 'A-again-refused'
     Check ($code -ne 0) "setup of the older release A is refused after the schema was raised (exit $code)"
+
+    # H-02: HELD - the store server refuses to start (Windows start, service recovery, a person) until resolved
+    Check ($null -ne (Get-InstallState).PSObject.Properties['serverHold']) 'install-state.json records the server hold'
+    # the dangerous case: the OLDER, working program (B) pointed at the possibly migrated database and started.
+    # (E's own server is deliberately not a jar in this test, so B's real server is used to prove the refusal.)
+    Remove-CurrentLink
+    & cmd.exe /d /c mklink /J (Join-Path $AppDir 'current') (Join-Path $AppDir "versions\$($B.VerDir)") | Out-Null
+    Start-Service ClixSellServer -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 40
+    Check ((Get-Health) -ne 'UP') 'a held store server refuses to start (no older program on a possibly migrated database)'
+    $held = @(Get-ChildItem (Join-Path $DataDir 'logs') -File -ErrorAction SilentlyContinue | Where-Object { (Get-Content -Raw -LiteralPath $_.FullName -ErrorAction SilentlyContinue) -match 'ON HOLD' })
+    Check ($held.Count -ge 1) "the server log explains the hold ($(if ($held.Count) { $held[0].Name }))"
+    Stop-Service ClixSellServer -ErrorAction SilentlyContinue
+    Remove-CurrentLink
+    & cmd.exe /d /c mklink /J (Join-Path $AppDir 'current') (Join-Path $AppDir "versions\$($E.VerDir)") | Out-Null
+    $javaB = Join-Path $AppDir "versions\$($B.VerDir)\runtime\bin\java.exe"
+    $updB = Join-Path $AppDir "versions\$($B.VerDir)\updater\clixsell-updater.jar"
+    $status = (& $javaB -jar $updB status --app-dir $AppDir --data-dir $DataDir) -join "`n"
+    Write-Host $status
+    Check ($status -match 'SERVER HOLD' -and $status -match 'restore-backup') 'status explains the hold and the recovery procedure'
+    Stop-Service ClixSellUpdater
+    $out = (& $javaB -jar $updB resolve --action restore-backup --app-dir $AppDir --data-dir $DataDir 2>&1) -join "`n"
+    Check ($LASTEXITCODE -eq 3 -and (Get-Health) -ne 'UP') "restore-backup without --confirm changes nothing ($out)"
+    $out = (& $javaB -jar $updB resolve --action restore-backup --confirm RESTORE --app-dir $AppDir --data-dir $DataDir 2>&1) -join "`n"
+    Write-Host $out
+    Check ($LASTEXITCODE -eq 0 -and $out -match 'RESOLVED') 'administrator restored the pre-update backup (resolve restore-backup)'
+    Check ((Wait-Health 240) -and (Get-CurrentDir) -eq $B.VerDir) 'store server running again on B with the pre-update database'
+    Check ($null -eq (Get-InstallState).PSObject.Properties['serverHold'] -and (Get-JournalPhase) -eq 'RESOLVED') 'hold removed, journal RESOLVED'
+    Check ([int](Get-Reg 'Schema') -eq $SchemaA -and (Get-Reg 'VersionDir') -eq $B.VerDir) "registry back on B / V$SchemaA"
+    Check (@(Get-ChildItem (Join-Path $DataDir 'data') -Filter 'clixsell-before-restore-*.db').Count -ge 1) 'the database from before the restore is kept'
+    $AH = @{ Authorization = "Bearer $(& $login)" }
+    Check ((Invoke-RestMethod "$Api/products/$($prod.productId)" -Headers $AH).name -eq 'E2E Water') 'data intact after the restore'
+    $r = Invoke-ServiceCheck
+    Check ($r -match 'REJECTED' -and $r -match 'already failed') "the failed schema release is not installed again ($r)"
     $same = $true; foreach ($k in $keyHashes.Keys) { if ((Sha (Join-Path $DataDir "keys\$k")) -ne $keyHashes[$k]) { $same = $false } }
     Check $same 'encryption keys unchanged after all scenarios'
   } else {
@@ -443,8 +562,14 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_foreve
     Check ((Get-CurrentDir) -eq $B.VerDir) "current -> $($B.VerDir) (used from the next app start)"
     Check ((Get-InstallState).versionDir -eq $B.VerDir -and (Get-Reg 'VersionDir') -eq $B.VerDir) 'install-state and registry say B'
     Check (Test-Path -LiteralPath (Join-Path $DataDir 'config\clixsell-client.json')) 'cashier settings preserved'
+    Check (Test-UpdaterRunsFrom $B.VerDir) "updater service definition repointed to versions\$($B.VerDir)"
     $r = Invoke-ServiceCheck
     Check ($r -match 'NO_UPDATE') "next check: up to date ($r)"
+    # H-01 on a cashier computer
+    Stop-Service ClixSellUpdater
+    Remove-CurrentLink
+    $rep = Start-UpdaterAndRepair
+    Check ($rep -match 'start-up repair: REPAIRED' -and (Get-CurrentDir) -eq $B.VerDir) "missing current link repaired by the updater ($rep) (H-01)"
   }
 
   # ── uninstall: programs and services go, store data stays ─────────────────────────────────────

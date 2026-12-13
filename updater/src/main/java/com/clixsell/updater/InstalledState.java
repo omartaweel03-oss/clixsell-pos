@@ -52,6 +52,35 @@ public record InstalledState(String mode, String version, int build, int schema,
     }
 
     /**
+     * The "server hold" (H-02): set when a schema-changing update failed. The store server (from this release on)
+     * refuses to start while it is present, so neither Windows (automatic start, service recovery) nor anyone else
+     * runs a possibly half-migrated database by accident. Only an administrator removes it
+     * (clixsell-updater resolve, or running setup).
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> serverHold() {
+        return raw.get("serverHold") instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
+    }
+
+    public InstalledState withServerHold(String reason, String versionDir, String backup, String at) {
+        Map<String, Object> n = new LinkedHashMap<>(raw);
+        Map<String, Object> h = new LinkedHashMap<>();
+        h.put("reason", reason);
+        h.put("versionDir", versionDir);
+        h.put("backup", backup);
+        h.put("since", at);
+        h.put("resolveWith", "clixsell-updater resolve --action retry-new | restore-backup (see docs/AUTO_UPDATE.md)");
+        n.put("serverHold", h);
+        return new InstalledState(mode, version, build, schema, versionDir(), previousVersionDir, n);
+    }
+
+    public InstalledState withoutServerHold() {
+        Map<String, Object> n = new LinkedHashMap<>(raw);
+        n.remove("serverHold");
+        return new InstalledState(mode, version, build, schema, versionDir, previousVersionDir, n);
+    }
+
+    /**
      * The updater may change ONLY this file in the administrators-only config folder (least privilege: no right to
      * create or rename files there), so it is rewritten in place; the complete new content is first saved atomically
      * as {@code pendingCopy} in the updater's own folder, from which {@link #read(Path, Path)} recovers it.

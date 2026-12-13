@@ -48,6 +48,10 @@ final class TestKit implements AutoCloseable {
     final CurrentPointer pointer;   // Windows: a real junction (as installed); elsewhere a symbolic link
     final List<String> log = Collections.synchronizedList(new ArrayList<>());
     Integer serverBuild;
+    /** M-04 fake of SQLite's integrity_check: null = "ok", otherwise the failure message. */
+    volatile String integrityFailure;
+    final List<String> integrityChecked = Collections.synchronizedList(new ArrayList<>());
+    final List<String> restores = Collections.synchronizedList(new ArrayList<>());
     final List<String> registry = Collections.synchronizedList(new ArrayList<>());
     boolean registryWritable = true;
 
@@ -65,7 +69,8 @@ final class TestKit implements AutoCloseable {
         old.writeFolder(appDir.resolve("versions").resolve(OLD_DIR));
         pointer.switchTo(OLD_DIR);
         Files.write(dataDir.resolve("data/clixsell.db"), DB);
-        Files.write(dataDir.resolve("data/clixsell.db-wal"), "wal".getBytes(StandardCharsets.UTF_8));
+        // a cleanly stopped server leaves no -journal / -wal content (M-04: anything else is refused, see m04 tests)
+        Files.write(dataDir.resolve("data/clixsell.db-journal"), new byte[0]);
         Files.writeString(dataDir.resolve("keys/receipt-link.key"), "secret-test-value");
         Map<String, Object> st = new LinkedHashMap<>();
         st.put("mode", mode);
@@ -112,7 +117,15 @@ final class TestKit implements AutoCloseable {
                     }
                 }, Clock.fixed(NOW, ZoneOffset.UTC),
                 new UpdateOrchestrator.Timeouts(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofMillis(50), Duration.ofMillis(10)),
-                d -> { }, log::add);
+                d -> { }, log::add, copy -> {
+                    integrityChecked.add(copy.getFileName().toString());
+                    if (integrityFailure != null) throw new IOException(integrityFailure);
+                    return "ok (fake)";
+                }, (db, backupDb, release) -> {
+                    restores.add(release.getFileName().toString());
+                    Files.copy(db, db.resolveSibling("clixsell-before-restore-test.db"));
+                    Files.copy(backupDb, db, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                });
     }
 
     /** Publishes a signed release on the local server and returns it. */
@@ -292,6 +305,8 @@ final class TestKit implements AutoCloseable {
         volatile State state = State.RUNNING;
         boolean stopWorks = true;
         boolean startWorks = true;
+        /** M-05: an unexpected exception (not a "false") from the service control. */
+        RuntimeException stopThrows;
         final List<String> calls = Collections.synchronizedList(new ArrayList<>());
 
         @Override
@@ -302,6 +317,11 @@ final class TestKit implements AutoCloseable {
         @Override
         public boolean stop(Duration timeout) {
             calls.add("stop");
+            if (stopThrows != null) {
+                RuntimeException x = stopThrows;
+                stopThrows = null;
+                throw x;
+            }
             if (stopWorks) state = State.STOPPED;
             return state == State.STOPPED;
         }

@@ -113,6 +113,11 @@ public class WriteActivityTracker extends OncePerRequestFilter {
         return lastFinished;
     }
 
+    /** Tests only: pretend the last write finished at {@code when}. */
+    void lastFinishedForTests(Instant when) {
+        lastFinished = when;
+    }
+
     /** Tests only: forget the activity of earlier tests (the server is shared between test classes). */
     void resetForTests() {
         lastFinished = null;

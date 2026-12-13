@@ -106,6 +106,31 @@ class UpdateGateApiTest extends ApiTestBase {
     }
 
     @Test
+    void quietSeconds_mayOnlyShortenTheQuietPeriod_neverBelow30s_andNeverIgnoresOpenShifts() throws Exception {
+        StoreSetup shop = setupStore("Manual Setup Shop", "msetup");
+        activity.resetForTests();
+        // a sale 45 s ago: the configured 600 s quiet period refuses; setup's 60 s does too; 30 s (the minimum) allows
+        activity.lastFinishedForTests(java.time.Instant.now().minusSeconds(45));
+        mvc.perform(gate("{\"action\":\"close\"}", token(), "127.0.0.1"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.reasons[0]").value("RECENT_ACTIVITY"));
+        mvc.perform(gate("{\"action\":\"close\",\"quietSeconds\":60}", token(), "127.0.0.1"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.quietSeconds").value(60));
+        mvc.perform(gate("{\"action\":\"close\",\"quietSeconds\":0}", token(), "127.0.0.1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.quietSeconds").value(30));
+        mvc.perform(gate("{\"action\":\"open\"}", token(), "127.0.0.1")).andExpect(status().isOk());
+        // it can never LENGTHEN the configured period into a denial of updates, nor skip the open-shift rule
+        activity.lastFinishedForTests(java.time.Instant.now().minusSeconds(700));
+        mvc.perform(gate("{\"action\":\"close\",\"quietSeconds\":100000}", token(), "127.0.0.1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.quietSeconds").value(600));
+        mvc.perform(gate("{\"action\":\"open\"}", token(), "127.0.0.1")).andExpect(status().isOk());
+        openCashShifts(shop);
+        activity.resetForTests();
+        mvc.perform(gate("{\"action\":\"close\",\"quietSeconds\":30}", token(), "127.0.0.1"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.reasons[0]").value("OPEN_SHIFTS"));
+        assertThat(activity.gateClosed()).isFalse();
+    }
+
+    @Test
     void race_aWriteInProgressBlocksClosing_andAClosedGateBlocksEveryLaterWrite() throws Exception {
         // a write holds the critical section open; the gate must not close underneath it
         CountDownLatch inside = new CountDownLatch(1), release = new CountDownLatch(1);

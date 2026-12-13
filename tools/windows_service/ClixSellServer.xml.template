@@ -30,7 +30,7 @@
   </serviceaccount>
 
   <executable>{{APP_DIR}}\current\runtime\bin\java.exe</executable>
-  <arguments>-jar "{{APP_DIR}}\current\server\clixsell-backend.jar" --server.port={{PORT}} --server.address={{BIND_ADDRESS}} --spring.profiles.active=production --clixsell.demo-data=false --clixsell.db.create-if-missing=false --clixsell.system-admin.allow-demo-password=false "--clixsell.backup.dir={{DATA_DIR}}\backups" "--clixsell.update.gate-token-file={{DATA_DIR}}\data\update-gate.token" "--logging.file.name={{DATA_DIR}}\logs\server.log" --logging.logback.rollingpolicy.max-file-size=10MB --logging.logback.rollingpolicy.max-history=30 --logging.logback.rollingpolicy.total-size-cap=500MB</arguments>
+  <arguments>-jar "{{APP_DIR}}\current\server\clixsell-backend.jar" --server.port={{PORT}} --server.address={{BIND_ADDRESS}} --spring.profiles.active=production --clixsell.demo-data=false --clixsell.db.create-if-missing=false --clixsell.system-admin.allow-demo-password=false "--clixsell.backup.dir={{DATA_DIR}}\backups" "--clixsell.update.gate-token-file={{DATA_DIR}}\data\update-gate.token" "--clixsell.update.install-state-file={{DATA_DIR}}\config\install-state.json" "--logging.file.name={{DATA_DIR}}\logs\server.log" --logging.logback.rollingpolicy.max-file-size=10MB --logging.logback.rollingpolicy.max-history=30 --logging.logback.rollingpolicy.total-size-cap=500MB</arguments>
   <workingdirectory>{{DATA_DIR}}\data</workingdirectory>
   <hidewindow>true</hidewindow>
 

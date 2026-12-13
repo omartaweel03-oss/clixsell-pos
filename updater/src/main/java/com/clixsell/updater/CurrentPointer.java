@@ -70,14 +70,40 @@ public interface CurrentPointer {
             return real.getFileName().toString();
         }
 
+        /**
+         * Windows cannot replace a directory link in one step, so the window without a "current" link is kept as
+         * short as possible: the new link is made first (current.new), then the old one is removed and the new one
+         * renamed. If a power failure still hits that window, the updater (whose service runs from its own version
+         * folder, not through "current") puts the link back at its next start (see UpdateOrchestrator.recover).
+         */
         @Override
         public void switchTo(String versionDir) throws IOException {
             Path c = appDir.resolve("current");
+            Path n = appDir.resolve("current.new");
             Path target = appDir.resolve("versions").resolve(versionDir);
             if (!Files.isDirectory(target)) throw new IOException("version folder missing: " + target);
-            if (target() != null) cmd("rmdir", c.toString());            // removes the LINK only
-            cmd("mklink", "/J", c.toString(), target.toString());
+            String before = target();                                    // refuses a real folder named "current"
+            if (Files.exists(n, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isSymbolicLink(n) && !isJunction(n)) throw new IOException(n + " is not a link: not touched");
+                cmd("rmdir", n.toString());                              // a leftover link only
+            }
+            cmd("mklink", "/J", n.toString(), target.toString());
+            if (before != null) cmd("rmdir", c.toString());              // removes the LINK only
+            try {
+                Files.move(n, c);                                        // renames the link itself
+            } catch (IOException e) {
+                cmd("ren", n.toString(), "current");
+            }
             if (!versionDir.equals(target())) throw new IOException("could not point " + c + " to " + target);
+        }
+
+        private static boolean isJunction(Path p) {
+            try {
+                Object o = Files.readAttributes(p, "dos:attributes", LinkOption.NOFOLLOW_LINKS).get("attributes");
+                return o instanceof Integer a && (a & 0x400) != 0;     // FILE_ATTRIBUTE_REPARSE_POINT
+            } catch (IOException | UnsupportedOperationException | IllegalArgumentException e) {
+                return false;
+            }
         }
 
         private static void cmd(String... args) throws IOException {

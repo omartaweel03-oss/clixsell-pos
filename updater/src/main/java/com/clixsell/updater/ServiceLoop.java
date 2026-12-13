@@ -58,15 +58,33 @@ final class ServiceLoop {
         return Duration.ofMillis(ms - (long) (ms * 0.1 * random.nextDouble()));
     }
 
+    /** A recoverable failure left the server not healthy: the repair is retried this soon (M-06). */
+    static final Duration RETRY_SOON = Duration.ofMinutes(5);
+
     int run() throws Exception {
         log.accept("ClixSell updater service started (updater " + UpdatePolicy.UPDATER_VERSION + ")");
         Settings s = settings.call();
         UpdateOrchestrator.Result repaired = s.orchestrator().get().recover();
         log.accept("start-up repair: " + repaired.outcome());
-        Duration next = s.initialDelay();
+        boolean repairPending = repaired.retrySoon();
+        Duration next = repairPending && RETRY_SOON.compareTo(s.initialDelay()) < 0 ? RETRY_SOON : s.initialDelay();
         int checks = 0;
         while (!stopping && (maxChecks < 0 || checks < maxChecks)) {
             if (!sleeper.sleep(next)) break;
+            if (repairPending) {
+                // only the repair (restart of the previous version), no update check: works even with updates disabled
+                checks++;
+                try {
+                    s = settings.call();
+                } catch (Exception e) {
+                    log.accept("WARNING: updater settings unreadable (" + e.getMessage() + "); repairing with the previous settings");
+                }
+                UpdateOrchestrator.Result r = s.orchestrator().get().recover();
+                repairPending = r.retrySoon();
+                next = repairPending ? RETRY_SOON : jittered(s.interval());
+                log.accept("repair retry: " + r.outcome() + "; next " + (repairPending ? "repair attempt" : "check") + " in " + next.toMinutes() + " min");
+                continue;
+            }
             try {
                 s = settings.call();   // settings are re-read every time (an administrator may change them)
             } catch (Exception e) {
@@ -81,6 +99,12 @@ final class ServiceLoop {
                 continue;
             }
             UpdateOrchestrator.Result r = s.orchestrator().get().runOnce();
+            if (r.retrySoon()) {
+                repairPending = true;
+                next = RETRY_SOON;
+                log.accept("the store server is not healthy yet: repair attempt in " + next.toMinutes() + " min");
+                continue;
+            }
             switch (r.outcome()) {
                 case DEFERRED:
                 case BUSY:

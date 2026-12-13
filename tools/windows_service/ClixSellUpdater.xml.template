@@ -6,8 +6,10 @@
      exactly what an update needs (see docs/AUTO_UPDATE.md, "Privileges"): start/stop/query of ClixSellServer,
      modify versions\ and its own updates\ folder, read the store data, write install-state.json and the
      installer record in the registry. No access to the keys folder.
-   - It runs the updater of the CURRENT version, so an installed update also updates the updater (it asks Windows
-     to restart it: exit code 75 -> onfailure restart).
+   - It runs from a FIXED version folder ({{VERSION_DIR}}), never through the "current" link: if a power failure
+     leaves "current" missing, the updater can still start and put the link back (it is the repair). After a
+     verified update the updater changes ONLY that folder name in this file and asks Windows to restart it
+     (exit code 75 -> onfailure restart), so an installed update also updates the updater.
    - stoptimeout 120 sec: a step in progress may finish; anything cut short is repaired at the next start.
 -->
 <service>
@@ -23,8 +25,8 @@
     <user>ClixSellUpdater</user>
   </serviceaccount>
 
-  <executable>{{APP_DIR}}\current\runtime\bin\java.exe</executable>
-  <arguments>-Xmx128m -jar "{{APP_DIR}}\current\updater\clixsell-updater.jar" service --app-dir "{{APP_DIR}}" --data-dir "{{DATA_DIR}}"</arguments>
+  <executable>{{APP_DIR}}\versions\{{VERSION_DIR}}\runtime\bin\java.exe</executable>
+  <arguments>-Xmx128m -jar "{{APP_DIR}}\versions\{{VERSION_DIR}}\updater\clixsell-updater.jar" service --app-dir "{{APP_DIR}}" --data-dir "{{DATA_DIR}}"</arguments>
   <workingdirectory>{{DATA_DIR}}\updates</workingdirectory>
   <hidewindow>true</hidewindow>
 

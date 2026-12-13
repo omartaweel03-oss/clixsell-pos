@@ -47,15 +47,25 @@ Only a TEST installation (set up with `/UPDATECONFIG` + `/UPDATETRUST`) accepts 
 
 ```
 readiness (fail closed) -> journal STAGED -> STOPPING: graceful service stop (WinSW Ctrl+C, Spring finishes
-in-flight requests) -> BACKED_UP: copy clixsell.db(+wal/shm) while stopped, SHA-256 verified, SQLite header,
-".incomplete" until verified -> SWITCHING: "current" junction -> new version -> SWITCHED -> start -> health
+in-flight requests) -> BACKED_UP: clixsell.db copied while stopped (refused if a non-empty -journal/-wal shows it
+was not closed cleanly), SHA-256 verified, SQLite header, PRAGMA integrity_check of the COPY ("db-check" of the
+installed release, or of the new release when the installed one is older), ".incomplete" until verified
+-> SWITCHING: "current" junction -> new version (current.new made first, then renamed) -> SWITCHED -> start -> health
    healthy                 -> install-state.json updated, sequence recorded, DONE
    unhealthy, same schema  -> ROLLING_BACK -> old version, start, health -> ROLLED_BACK (never retried)
-   unhealthy, schema grew  -> NO automatic downgrade (the database may be migrated): service left STOPPED,
-                              FAILED_NEEDS_ATTENTION with the backup path; further updates blocked until a person acts
+   unhealthy, schema grew  -> NO automatic downgrade (the database may be migrated): service left STOPPED and
+                              HELD, FAILED_NEEDS_ATTENTION with the backup path; further updates blocked until a
+                              person acts (see "Failed update that changed the database")
 ```
 * Stop fails → service started again, nothing changed (ABORTED). Backup fails → restarted, nothing changed.
-  Switch fails → switched back, restarted.
+  Switch fails → switched back, restarted. In every such case the update gate is opened again at once.
+* **Previous version slow to come back** (same schema or database untouched): journal `RESTARTING`, the service
+  retries the restart every **5 minutes** (not at the next 6-hour check) until it is healthy.
+* **Unexpected exception** after the gate closed: the journal's repair runs at once (restart, gate opened); sales are
+  never left blocked for the 15-minute lease.
+* **Missing `current` link** (power cut in the instant between removing and renaming it): the updater service runs
+  from its own version folder (`versions\<dir>\...`, repointed by the updater itself after a verified update), so it
+  still starts, puts the link back (install-state / journal) and starts the server (`start-up repair: REPAIRED`).
 * The previous version folder is never modified or deleted.
 * **Power failure**: the journal is written atomically before each step; `recover` (run at updater start) finishes
   or undoes the step it finds (STAGED/STOPPING/BACKED_UP → previous version restarted; SWITCHING → inspects the
@@ -64,11 +74,43 @@ in-flight requests) -> BACKED_UP: copy clixsell.db(+wal/shm) while stopped, SHA-
 * **Cashier computers**: app only, no service, no database; waits until the server reports a compatible build;
   the switched version is used from the next app start (running app keeps its files).
 
+### Failed update that changed the database (FAILED_NEEDS_ATTENTION + server hold)
+
+The new version raised the schema and never became healthy. The database may be partly or fully migrated, so it is
+never put back automatically. The updater stops the server and writes `serverHold` into
+`ProgramData\ClixSell\config\install-state.json`; the store server (its service passes
+`--clixsell.update.install-state-file`) then **refuses to start** (exit 78, message "ON HOLD" in the server log):
+not with Windows, not by service recovery, not by a person clicking Start. Nothing is deleted.
+
+Administrator (elevated PowerShell; `<V>` = the version folder the updater runs from, see `service\ClixSellUpdater.xml`):
+```
+$u = "C:\Program Files\ClixSell\versions\<V>"
+& "$u\runtime\bin\java.exe" -jar "$u\updater\clixsell-updater.jar" status --app-dir "C:\Program Files\ClixSell" --data-dir C:\ProgramData\ClixSell
+Stop-Service ClixSellUpdater
+# a) only slow / cause fixed: start the NEW version again (waits up to --health-seconds, default 600)
+& "$u\runtime\bin\java.exe" -jar "$u\updater\clixsell-updater.jar" resolve --action retry-new --app-dir "C:\Program Files\ClixSell" --data-dir C:\ProgramData\ClixSell
+# b) back to the previous version WITH the verified pre-update backup (the previous version's own offline restore
+#    tool; the migrated database is kept as data\clixsell-before-restore-<time>.db; sync gets a new epoch, off)
+& "$u\runtime\bin\java.exe" -jar "$u\updater\clixsell-updater.jar" resolve --action restore-backup --confirm RESTORE --app-dir "C:\Program Files\ClixSell" --data-dir C:\ProgramData\ClixSell
+Start-Service ClixSellUpdater
+```
+c) Or run setup of a newer, fixed release (same or newer schema): setup clears the hold and marks the journal
+`RESOLVED` when it succeeds. Setup of an older release stays refused (registry Schema).
+
 ## 3a. Installer integration and privileges
 
 Setup (administrator, once per install/upgrade; this is the ONLY elevated step) does, in this order:
-1. `PrepareToInstall`: stops `ClixSellUpdater` (an update in progress finishes its step or is repaired at next start).
-2. Copies the release (store server: `server\`; every mode: `app\`, `runtime\`, `service\`, `updater\`).
+1. `PrepareToInstall` (before ANY file is copied): stops `ClixSellUpdater`; then the helper of the new release
+   (`-Action Prepare`) refuses while another update/recovery holds `updates\updater.lock`, repairs an interrupted
+   automatic update with the installed updater (`recover`), and on a store server stops a running server ONLY through
+   the update gate (`quietSeconds` 60: no open cash shift, no write in progress, no sale in the last minute). Refused →
+   setup ends with the reason and nothing changed; the updater is started again.
+2. Copies the release (store server: `server\`; every mode: `app\`, `runtime\`, `service\`, `updater\`). A version
+   folder is immutable: files already there are never replaced (`onlyifdoesntexist`); the helper verifies the whole
+   folder against its SHA256SUMS and the pre-install database copy with SQLite (`db-check`).
+   If setup ends before configuring (cancelled, copy error), `DeinitializeSetup` starts the server and updater again.
+   If the helper fails after it stopped the server: before the new version started → previous version current
+   again and started; after a schema-changing version started and failed → stopped and HELD (never a downgrade).
 3. Helper `Install-Updater`: copies the pinned WinSW as `service\ClixSellUpdater.exe`, writes the validated
    definition, registers the service and verifies it runs as `NT SERVICE\ClixSellUpdater`, then grants:
 
@@ -80,6 +122,7 @@ Setup (administrator, once per install/upgrade; this is the ONLY elevated step) 
 | `ProgramData\ClixSell\updates` | Modify; Administrators/SYSTEM full; **server account none** | downloads, journal, lock, log |
 | `ProgramData\ClixSell\config` | Read | settings, server address |
 | `config\install-state.json` (file only) | Modify | record the installed version (rewritten in place) |
+| `service\ClixSellUpdater.xml` (file only; no right to create files in `service\`) | Modify | run the newly installed updater (only the version folder name is changed) |
 | `HKLM\Software\ClixSell` | Query + set values | setup's downgrade guard (Build/Schema/Version) |
 | server only: `data` | Read | copy the database for the backup, read the gate token |
 | server only: `backups` | Modify | pre-update backup |
@@ -106,6 +149,11 @@ backup, registry, least-privilege ACLs re-checked); broken C → ROLLED_BACK and
 of an older release refused; cashier: production config → DISABLED (no request), waits for the server build, then
 INSTALLED; uninstall keeps store data byte-identical. The test machine shortens the server's quiet period to 15 s
 through the service environment (test only). No release E performs a real migration (its server is deliberately broken).
+Graduation stabilization adds: manual setup refused while a cash shift is open (M-01); a setup that fails after it
+stopped the server restores the running installation (H-05); same-version setup with an interrupted update repaired
+first, no file replaced, folder and backup verified (M-02/M-03/M-04); the updater service repointed to B after the
+update; a removed `current` link repaired at updater start (H-01, both modes); the held server refuses to start even
+with the older working program pointed at the database, and `resolve --action restore-backup` returns to B (H-02).
 
 ## 4. Known limits / blocked (documented, not worked around)
 

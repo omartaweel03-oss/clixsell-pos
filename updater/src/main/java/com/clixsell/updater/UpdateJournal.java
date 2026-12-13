@@ -14,8 +14,13 @@ public final class UpdateJournal {
 
     public enum Phase {
         STAGED, STOPPING, BACKED_UP, SWITCHING, SWITCHED, ROLLING_BACK,
+        /** The update was abandoned (database unchanged or same schema) but the previous version is not healthy yet:
+         *  the updater retries starting it every few minutes (not only at the next 6-hour check). */
+        RESTARTING,
         // final phases
-        DONE, ABORTED, ROLLED_BACK, FAILED_NEEDS_ATTENTION;
+        DONE, ABORTED, ROLLED_BACK, FAILED_NEEDS_ATTENTION,
+        /** A FAILED_NEEDS_ATTENTION update that an administrator resolved (clixsell-updater resolve, or setup). */
+        RESOLVED;
 
         public boolean isFinal() {
             return ordinal() >= DONE.ordinal();

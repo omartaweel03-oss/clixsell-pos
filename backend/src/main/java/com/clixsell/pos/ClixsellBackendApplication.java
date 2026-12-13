@@ -18,6 +18,18 @@ public class ClixsellBackendApplication {
             System.exit(com.clixsell.pos.backup.RestoreTool.run(java.util.Arrays.copyOfRange(args, 1, args.length),
                     System.out, System.err));
         }
+        // "db-check --database <file>": read-only SQLite integrity check of a (backup) database file, then exit
+        if (args.length > 0 && args[0].equals("db-check")) {
+            System.exit(com.clixsell.pos.backup.DatabaseCheckTool.run(java.util.Arrays.copyOfRange(args, 1, args.length),
+                    System.out, System.err));
+        }
+        // a failed schema-changing update put the server on hold: refuse to start until an administrator resolves it
+        String hold = com.clixsell.pos.system.UpdateHold.check(args);
+        if (hold != null) {
+            System.err.println(hold);
+            System.out.println(hold);   // the service log (WinSW records both)
+            System.exit(com.clixsell.pos.system.UpdateHold.EXIT_CODE);
+        }
         SpringApplication.run(ClixsellBackendApplication.class, args);
     }
 }

@@ -26,9 +26,11 @@ import java.util.Map;
  *            the full check an installation makes: signature, package hash, extraction, every file in SHA256SUMS
  * Store computer (the ClixSellUpdater service runs "service"):
  *   service | status | recover | run-once   --app-dir DIR --data-dir DIR
+ *   resolve  --app-dir DIR --data-dir DIR --action retry-new|restore-backup [--confirm RESTORE] [--health-seconds 600]
+ *            ADMINISTRATOR, after FAILED_NEEDS_ATTENTION (stop the ClixSellUpdater service first; see status)
  *   selftest     proves this Java runtime has what the updater needs (Ed25519, HTTP client)
  * </pre>
- * Exit codes: 0 ok / nothing to do, 2 usage, 3 rejected or deferred, 4 needs attention, 5 error.
+ * Exit codes: 0 ok / nothing to do / repaired / resolved, 2 usage, 3 rejected or deferred, 4 needs attention, 5 error.
  */
 public final class Main {
 
@@ -54,7 +56,8 @@ public final class Main {
                 case "service": return service(o);
                 case "status":
                 case "recover":
-                case "run-once": return store(args[0], o);
+                case "run-once":
+                case "resolve": return store(args[0], o);
                 default: return usage();
             }
         } catch (UpdateRejected e) {
@@ -170,7 +173,35 @@ public final class Main {
                 new ServerProbe.Http(cfg.localServer(), layout.gateToken()),
                 () -> cfg.storeServerApi() == null ? null : ServerProbe.Http.serverBuild(cfg.storeServerApi()),
                 InstallRegistry.forPlatform(), Clock.systemUTC(), UpdateOrchestrator.Timeouts.production(),
-                d -> Thread.sleep(d.toMillis()), log);
+                d -> Thread.sleep(d.toMillis()), log, integrityCheck(layout), restorer(layout));
+    }
+
+    /** M-04: the backup copy is checked by SQLite itself, with the installed version's tool (or the new release's). */
+    static BackupStep.IntegrityCheck integrityCheck(UpdateOrchestrator.Layout layout) {
+        return copy -> {
+            java.util.List<Path> dirs = new java.util.ArrayList<>();
+            try {
+                InstalledState s = InstalledState.read(layout.installState(), layout.installStatePending());
+                dirs.add(layout.versions().resolve(s.versionDir()));
+                UpdateJournal.Entry j = new UpdateJournal(layout.journalFile()).read();
+                if (j != null) dirs.add(layout.versions().resolve(j.toDir()));
+            } catch (Exception e) {
+                throw new java.io.IOException("cannot tell which release checks the backup: " + e.getMessage());
+            }
+            return new BackupStep.ServerTool(dirs, layout.tmp()).check(copy);
+        };
+    }
+
+    /** The previous version's own offline restore tool (java -jar clixsell-backend.jar restore ... --yes). */
+    static UpdateOrchestrator.DatabaseRestorer restorer(UpdateOrchestrator.Layout layout) {
+        return (db, backupDb, release) -> {
+            Files.createDirectories(layout.tmp());
+            String out = BackupStep.ServerTool.run(java.util.List.of(BackupStep.ServerTool.java(release).toString(),
+                    "-Djava.io.tmpdir=" + layout.tmp(), "-Dorg.sqlite.tmpdir=" + layout.tmp(), "-jar",
+                    release.resolve("server").resolve("clixsell-backend.jar").toString(), "restore", "--database", db.toString(),
+                    "--backup", backupDb.toString(), "--yes"), Duration.ofMinutes(30));
+            System.out.println(out.trim());
+        };
     }
 
     private static int store(String cmd, Map<String, String> o) throws Exception {
@@ -183,18 +214,62 @@ public final class Main {
                     + ", check every " + cfg.checkInterval().toMinutes() + " min");
             UpdateJournal.Entry j = new UpdateJournal(layout.journalFile()).read();
             System.out.println("last update: " + (j == null ? "none" : j.phase() + " " + j.fromDir() + " -> " + j.toDir() + ": " + j.message()));
+            InstalledState st = InstalledState.read(layout.installState(), layout.installStatePending());
+            if (st.serverHold() != null) System.out.println("SERVER HOLD: the store server refuses to start: " + st.serverHold().get("reason"));
+            if (j != null && j.phase() == UpdateJournal.Phase.FAILED_NEEDS_ATTENTION) System.out.println(RESOLVE_HELP);
+            else if (j != null && j.phase() == UpdateJournal.Phase.RESTARTING) {
+                System.out.println("the previous version is being restarted; the updater retries every few minutes");
+            }
             return 0;
         }
         UpdateOrchestrator u = orchestrator(layout, cfg, UpdaterLog.to(layout.dataDir()));
+        if (cmd.equals("resolve")) {
+            int secs = Integer.parseInt(o.getOrDefault("health-seconds", "600"));
+            if (secs < 60 || secs > 3600) throw new IllegalArgumentException("--health-seconds must be 60..3600");
+            UpdateOrchestrator.Result r = u.resolve(need(o, "action"), "RESTORE".equals(o.get("confirm")), Duration.ofSeconds(secs));
+            grantUpdaterOnCurrentLink(layout.appDir());
+            System.out.println(r.outcome() + ": " + r.detail());
+            return exitCode(r.outcome());
+        }
         UpdateOrchestrator.Result r = cmd.equals("recover") ? u.recover() : u.runOnce();
         System.out.println(r.outcome() + ": " + r.detail());
         return exitCode(r.outcome());
     }
 
+    /**
+     * An administrator's resolve may re-create the "current" link (owned by Administrators): the updater gets back the
+     * one right setup gives it on that link (delete the LINK, /L = not its target), so later updates can switch it.
+     */
+    static void grantUpdaterOnCurrentLink(Path appDir) {
+        if (!System.getProperty("os.name", "").toLowerCase().startsWith("windows")) return;
+        Path c = appDir.resolve("current");
+        if (!Files.exists(c, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+        try {
+            Process p = new ProcessBuilder("icacls.exe", c.toString(), "/grant", "NT SERVICE\\ClixSellUpdater:(D)", "/L").redirectErrorStream(true).start();
+            p.getInputStream().readAllBytes();
+            if (!p.waitFor(60, java.util.concurrent.TimeUnit.SECONDS) || p.exitValue() != 0) System.err.println("WARNING: could not grant the updater its right on " + c);
+        } catch (Exception e) {
+            System.err.println("WARNING: could not grant the updater its right on " + c + ": " + e.getMessage());
+        }
+    }
+
+    static final String RESOLVE_HELP = String.join(System.lineSeparator(),
+            "WHAT TO DO (administrator, elevated PowerShell; nothing below happens automatically):",
+            "  1. Stop-Service ClixSellUpdater",
+            "  2. Keep a copy of the backup folder named above (never delete it).",
+            "  3a. The computer was only slow / the cause is fixed:",
+            "        clixsell-updater resolve --action retry-new --app-dir <AppDir> --data-dir <DataDir>",
+            "  3b. Back to the previous version WITH the pre-update database (the migrated one is kept as a copy):",
+            "        clixsell-updater resolve --action restore-backup --confirm RESTORE --app-dir <AppDir> --data-dir <DataDir>",
+            "  3c. Or install a newer, fixed ClixSell_Setup.exe (setup clears the hold when it succeeds).",
+            "  4. Start-Service ClixSellUpdater");
+
     static int exitCode(UpdateOrchestrator.Outcome o) {
         switch (o) {
             case NO_UPDATE:
             case INSTALLED:
+            case REPAIRED:
+            case RESOLVED:
             case ROLLED_BACK: return 0;
             case FAILED_NEEDS_ATTENTION: return 4;
             case ERROR: return 5;
@@ -250,7 +325,7 @@ public final class Main {
     }
 
     private static int usage() {
-        System.err.println("usage: clixsell-updater keygen|manifest|sign|verify|status|recover|run-once [--option value ...]");
+        System.err.println("usage: clixsell-updater keygen|manifest|sign|verify|verify-package|selftest|service|status|recover|run-once|resolve [--option value ...]");
         return 2;
     }
 

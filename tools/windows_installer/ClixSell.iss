@@ -74,19 +74,22 @@ WelcomeLabel2=This installs ClixSell POS {#AppVersion} (build {#AppBuild}, sourc
 Name: "desktopicon"; Description: "Create a ClixSell POS shortcut on the desktop"; GroupDescription: "Shortcuts:"
 
 [Files]
+; A version folder is IMMUTABLE (review M-02): a file that is already there is never replaced, so re-running setup
+; of the same version cannot swap files under a running program; the helper then verifies the whole folder against
+; its SHA256SUMS and reports a damaged one instead of half replacing it.
 ; app: every mode
-Source: "{#ReleaseDir}\app\*"; DestDir: "{app}\versions\{#VerDir}\app"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#ReleaseDir}\app\*"; DestDir: "{app}\versions\{#VerDir}\app"; Flags: recursesubdirs createallsubdirs onlyifdoesntexist
 ; server: store server only
-Source: "{#ReleaseDir}\server\*"; DestDir: "{app}\versions\{#VerDir}\server"; Flags: recursesubdirs createallsubdirs ignoreversion; Check: IsServerMode
+Source: "{#ReleaseDir}\server\*"; DestDir: "{app}\versions\{#VerDir}\server"; Flags: recursesubdirs createallsubdirs onlyifdoesntexist; Check: IsServerMode
 ; Java runtime, service wrapper and the automatic updater: every mode (the updater runs on this runtime)
-Source: "{#ReleaseDir}\runtime\*"; DestDir: "{app}\versions\{#VerDir}\runtime"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "{#ReleaseDir}\service\*"; DestDir: "{app}\versions\{#VerDir}\service"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "{#ReleaseDir}\updater\*"; DestDir: "{app}\versions\{#VerDir}\updater"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#ReleaseDir}\runtime\*"; DestDir: "{app}\versions\{#VerDir}\runtime"; Flags: recursesubdirs createallsubdirs onlyifdoesntexist
+Source: "{#ReleaseDir}\service\*"; DestDir: "{app}\versions\{#VerDir}\service"; Flags: recursesubdirs createallsubdirs onlyifdoesntexist
+Source: "{#ReleaseDir}\updater\*"; DestDir: "{app}\versions\{#VerDir}\updater"; Flags: recursesubdirs createallsubdirs onlyifdoesntexist
 ; release information (traceability)
-Source: "{#ReleaseDir}\VERSION"; DestDir: "{app}\versions\{#VerDir}"; Flags: ignoreversion
-Source: "{#ReleaseDir}\release.json"; DestDir: "{app}\versions\{#VerDir}"; Flags: ignoreversion
-Source: "{#ReleaseDir}\SHA256SUMS"; DestDir: "{app}\versions\{#VerDir}"; Flags: ignoreversion
-Source: "{#ReleaseDir}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}\versions\{#VerDir}"; Flags: ignoreversion
+Source: "{#ReleaseDir}\VERSION"; DestDir: "{app}\versions\{#VerDir}"; Flags: onlyifdoesntexist
+Source: "{#ReleaseDir}\release.json"; DestDir: "{app}\versions\{#VerDir}"; Flags: onlyifdoesntexist
+Source: "{#ReleaseDir}\SHA256SUMS"; DestDir: "{app}\versions\{#VerDir}"; Flags: onlyifdoesntexist
+Source: "{#ReleaseDir}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}\versions\{#VerDir}"; Flags: onlyifdoesntexist
 ; the setup helper (also used by uninstall)
 Source: "ClixSellSetupHelper.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
 
@@ -126,6 +129,9 @@ var
   ExistingMode: String;
   ExistingBind: String;
   InstallFailed: Boolean;
+  { setup may have stopped the store server / updater before copying files: restarted if it ends before configuring }
+  PreparedStop: Boolean;
+  ConfigureRan: Boolean;
 
 function DataDir(): String;
 begin
@@ -347,7 +353,8 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
-  P: String;
+  P, ResultFile, Mode: String;
+  Reason: AnsiString;
 begin
   Result := '';
   if IsServerMode() and not DatabaseExists() and WizardSilent() then
@@ -359,7 +366,44 @@ begin
   if RegKeyExists(HKLM, UpdaterKey) then
     if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
         '-NoProfile -NonInteractive -Command "Stop-Service -Name ClixSellUpdater -ErrorAction Stop"', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    begin
       Result := 'The ClixSell automatic updater service could not be stopped. Try again in a few minutes.';
+      exit;
+    end;
+  { an existing installation: BEFORE any file is copied, the helper of THIS release repairs an interrupted automatic
+    update, refuses while another update runs, and stops a running store server only through its update gate
+    (no open cash shift, no sale in progress or in the last minute). Refused = nothing changed. (M-01, M-03) }
+  if RegKeyExists(HKLM, UpdaterKey) or RegKeyExists(HKLM, ServiceKey) then
+  begin
+    ExtractTemporaryFile('ClixSellSetupHelper.ps1');
+    ResultFile := ExpandConstant('{tmp}\prepare-result.txt');
+    if IsServerMode() then Mode := 'server' else Mode := 'cashier';
+    PreparedStop := True;
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\ClixSellSetupHelper.ps1') + '" -Action Prepare -AppDir "' +
+        ExpandConstant('{app}') + '" -InstallMode ' + Mode + ' -ResultFile "' + ResultFile + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+      Code := -1;
+    if Code <> 0 then
+    begin
+      PreparedStop := False;   { the helper itself started the updater again; the server was not stopped }
+      if (Code = 10) and LoadStringFromFile(ResultFile, Reason) and (Reason <> '') then
+        Result := 'ClixSell was not changed: ' + Reason
+      else
+        Result := 'ClixSell setup could not prepare this computer (code ' + IntToStr(Code) + '). Nothing was changed. Details: ' + DataDir() + '\logs\setup-latest.log';
+    end;
+  end;
+end;
+
+{ setup ended (cancelled, or the file copy failed) after Prepare stopped the services, but before the helper
+  configured anything: the previous installation is started again as it was (H-05) }
+procedure DeinitializeSetup();
+var
+  Code: Integer;
+begin
+  if PreparedStop and not ConfigureRan then
+    Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -Command "Start-Service -Name ClixSellServer -ErrorAction SilentlyContinue; Start-Service -Name ClixSellUpdater -ErrorAction SilentlyContinue"',
+      '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 function RunHelper(Params: String): Integer;
@@ -379,6 +423,7 @@ var
   Code: Integer;
 begin
   if CurStep <> ssPostInstall then exit;
+  ConfigureRan := True;   { from here the helper recovers its own failures (H-05) }
   Params := '-AppDir "' + ExpandConstant('{app}') + '" -VersionDir "{#VerDir}"';
   if IsServerMode() then
   begin

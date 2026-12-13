@@ -81,7 +81,8 @@ function Test-ClixSellServiceXml([string]$Xml, [string]$AppDir, [string]$DataDir
   $args0 = & $text 'arguments'
   foreach ($need in @('--spring.profiles.active=production', '--clixsell.demo-data=false', '--clixsell.db.create-if-missing=false',
       '--clixsell.system-admin.allow-demo-password=false', "-jar `"$AppDir\current\server\clixsell-backend.jar`"",
-      "`"--clixsell.update.gate-token-file=$DataDir\data\update-gate.token`"")) {
+      "`"--clixsell.update.gate-token-file=$DataDir\data\update-gate.token`"",
+      "`"--clixsell.update.install-state-file=$DataDir\config\install-state.json`"")) {
     if (-not $args0.Contains($need)) { $p.Add("arguments must contain $need") }
   }
   if ($args0 -notmatch '--server\.address=(127\.0\.0\.1|0\.0\.0\.0)(\s|$)') { $p.Add('arguments must bind to 127.0.0.1 or 0.0.0.0') }
@@ -95,19 +96,21 @@ function Test-ClixSellServiceXml([string]$Xml, [string]$AppDir, [string]$DataDir
 }
 
 # The automatic updater's service definition (filled + validated). Throws when anything is wrong.
-function New-ClixSellUpdaterXml([string]$AppDir, [string]$DataDir) {
+# $VersionDir: the version folder the updater runs from (versions\<VersionDir>), never the "current" link (H-01).
+function New-ClixSellUpdaterXml([string]$AppDir, [string]$DataDir, [string]$VersionDir) {
   $AppDir = $AppDir.TrimEnd('\'); $DataDir = $DataDir.TrimEnd('\')
   $inputProblems = Test-ClixSellServiceInputs $AppDir $DataDir '127.0.0.1' 8080
+  if ($VersionDir -notmatch '^[0-9A-Za-z][0-9A-Za-z.+-]{0,79}$') { $inputProblems.Add("VersionDir '$VersionDir' is not a version folder name") }
   if ($inputProblems.Count -gt 0) { throw "Updater service settings refused:`n  $($inputProblems -join "`n  ")" }
   $xml = Get-Content -LiteralPath $script:UpdaterTemplate -Raw
-  $xml = $xml.Replace('{{APP_DIR}}', [Security.SecurityElement]::Escape($AppDir)).Replace('{{DATA_DIR}}', [Security.SecurityElement]::Escape($DataDir))
-  $problems = Test-ClixSellUpdaterXml $xml $AppDir $DataDir
+  $xml = $xml.Replace('{{APP_DIR}}', [Security.SecurityElement]::Escape($AppDir)).Replace('{{DATA_DIR}}', [Security.SecurityElement]::Escape($DataDir)).Replace('{{VERSION_DIR}}', $VersionDir)
+  $problems = Test-ClixSellUpdaterXml $xml $AppDir $DataDir $VersionDir
   if ($problems.Count -gt 0) { throw "The updater service definition failed its checks:`n  $($problems -join "`n  ")" }
   $xml
 }
 
 # Safety rules of the updater service. Returns a list of problems (empty = valid).
-function Test-ClixSellUpdaterXml([string]$Xml, [string]$AppDir, [string]$DataDir) {
+function Test-ClixSellUpdaterXml([string]$Xml, [string]$AppDir, [string]$DataDir, [string]$VersionDir) {
   $p = New-Object Collections.Generic.List[string]
   if ($Xml -match '\{\{') { $p.Add('a placeholder was not filled in') }
   $def = [regex]::Replace($Xml, '<!--[\s\S]*?-->', '')
@@ -123,9 +126,10 @@ function Test-ClixSellUpdaterXml([string]$Xml, [string]$AppDir, [string]$DataDir
   }
   if ($who -ne $script:UpdaterAccount) { $p.Add("serviceaccount must be $($script:UpdaterAccount) (never LocalSystem), not '$who'") }
   if ($def -match '(?i)<password') { $p.Add('a password element is not allowed') }
-  if ((& $text 'executable') -ne "$AppDir\current\runtime\bin\java.exe") { $p.Add("executable must be $AppDir\current\runtime\bin\java.exe") }
+  $vd = "$AppDir\versions\$VersionDir"
+  if ((& $text 'executable') -ne "$vd\runtime\bin\java.exe") { $p.Add("executable must be $vd\runtime\bin\java.exe (a fixed version folder, not current)") }
   $a = & $text 'arguments'
-  if ($a -ne "-Xmx128m -jar `"$AppDir\current\updater\clixsell-updater.jar`" service --app-dir `"$AppDir`" --data-dir `"$DataDir`"") { $p.Add("unexpected arguments: $a") }
+  if ($a -ne "-Xmx128m -jar `"$vd\updater\clixsell-updater.jar`" service --app-dir `"$AppDir`" --data-dir `"$DataDir`"") { $p.Add("unexpected arguments: $a") }
   if ((& $text 'workingdirectory') -ne "$DataDir\updates") { $p.Add("workingdirectory must be $DataDir\updates") }
   if ((& $text 'logpath') -ne "$DataDir\updates\logs") { $p.Add("logpath must be $DataDir\updates\logs") }
   $actions = @($s.SelectNodes('onfailure') | ForEach-Object { $_.GetAttribute('action') })

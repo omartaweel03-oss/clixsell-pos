@@ -13,15 +13,23 @@
   privilege, see Install-Updater). It is stopped first whenever setup runs. Production stays switched off until an
   approved production release key is built into the updater; -UpdateConfigFile/-UpdateTrustFile configure a TEST
   installation (test-signed updates only).
+  -Action Prepare         runs BEFORE setup copies any file (Inno PrepareToInstall): stops the updater, refuses while
+                          another update/recovery holds the update lock, repairs an interrupted automatic update
+                          with the installed updater, and on a store server closes the update gate (open cash
+                          shifts, a write in progress or a sale in the last minute -> setup is refused and NOTHING
+                          changes) before it stops the server gracefully. Review M-01/M-02/M-03.
   -Action Uninstall       stops and unregisters OUR service, removes the "current" link and the filled-in
                           service files. NEVER touches C:\ProgramData\ClixSell (database, keys, backups, settings).
+  A failure after the store server was stopped is recovered (review H-05): before the new version started, the
+  previous version is made current again and started; after a new version that changed the database schema
+  started and failed, the server stays stopped and HELD (never an older version on a newer database).
   Never: deletes or overwrites a database, key, backup or existing settings file; adds firewall rules; uses
   LocalSystem; enables demo mode; writes a password to disk except the one-time hand-off file it deletes first.
   Exit code 0 = done; anything else = see the log in C:\ProgramData\ClixSell\logs\setup-*.log.
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('InstallServer', 'InstallCashier', 'StartUpdater', 'Uninstall')][string]$Action,
+  [Parameter(Mandatory = $true)][ValidateSet('Prepare', 'InstallServer', 'InstallCashier', 'StartUpdater', 'Uninstall')][string]$Action,
   [Parameter(Mandatory = $true)][string]$AppDir,
   [string]$VersionDir,
   [ValidateSet('127.0.0.1', '0.0.0.0')][string]$BindAddress = '127.0.0.1',
@@ -29,7 +37,9 @@ param(
   [string]$ServerHost,
   [int]$ServerPort = 8080,
   [string]$UpdateConfigFile,
-  [string]$UpdateTrustFile
+  [string]$UpdateTrustFile,
+  [ValidateSet('server', 'cashier')][string]$InstallMode = 'server',   # -Action Prepare
+  [string]$ResultFile                                                   # -Action Prepare: the reason shown by setup
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -51,7 +61,7 @@ function Write-Log([string]$Text) {
   Add-Content -LiteralPath $Log -Value $line
   Copy-Item -LiteralPath $Log -Destination (Join-Path $LogDir 'setup-latest.log') -Force
 }
-function Fail([string]$Text) { Write-Log "FAILED: $Text"; exit 2 }
+function Fail([string]$Text) { Write-Log "FAILED: $Text"; Invoke-FailureRecovery; exit 2 }
 # SHA-256 of a file (lower case), with .NET only: no dependence on module auto-loading.
 function Get-Sha256([string]$Path) {
   $sha = [Security.Cryptography.SHA256]::Create(); $fs = [IO.File]::OpenRead($Path)
@@ -62,7 +72,40 @@ trap {
   $msg = "FAILED (unexpected error): $($_.Exception.Message) [helper line $($_.InvocationInfo.ScriptLineNumber)]"
   try { Write-Log $msg } catch { }
   [Console]::Error.WriteLine($msg)
+  try { Invoke-FailureRecovery } catch { }
   exit 3
+}
+
+# ── Failure recovery (review H-05) ──────────────────────────────────────────────────────────────
+# Filled in as the installation goes on; Fail and the trap call Invoke-FailureRecovery once.
+$script:Recovery = $null
+$script:InRecovery = $false
+function Invoke-FailureRecovery {
+  if (-not $script:Recovery -or $script:InRecovery) { return }
+  $script:InRecovery = $true
+  $r = $script:Recovery
+  try {
+    if ($r.Phase -eq 'new-started' -and $r.SchemaChanged) {
+      # a newer schema may already be in the database: never the previous program on it; stopped + held
+      Stop-Service -Name $ServiceId -ErrorAction SilentlyContinue
+      Set-ServerHold "setup of $($r.NewDir) (schema V$($r.NewSchema)) did not become healthy; the database may already be migrated. Pre-install backup: $($r.Backup)"
+      Write-Log "recovery: the store server is left STOPPED and HELD (no automatic downgrade); see $LogDir"
+    } elseif ($r.Phase -eq 'before-start' -and $r.PreviousDir) {
+      $now = $(try { Get-CurrentTarget } catch { 'unknown' })
+      $prevTarget = Format-PathKey (Join-Path $AppDir "versions\$($r.PreviousDir)")
+      if ($now -ne $prevTarget -and (Test-Path -LiteralPath (Join-Path $AppDir "versions\$($r.PreviousDir)"))) {
+        Set-CurrentLink $r.PreviousDir
+        Write-Log "recovery: current -> $($r.PreviousDir) again (the previous installation)"
+      }
+      if ($r.Mode -eq 'server' -and (Get-OurService)) {
+        Start-Service -Name $ServiceId -ErrorAction SilentlyContinue
+        Write-Log "recovery: previous store server started; healthy: $(Wait-Health $Port 180)"
+      }
+    }
+    if (Get-UpdaterService) { Start-Service -Name $UpdaterId -ErrorAction SilentlyContinue; Write-Log 'recovery: updater service started again' }
+  } catch {
+    Write-Log "recovery step failed: $($_.Exception.Message)"
+  }
 }
 
 function Get-OurService { Get-CimInstance Win32_Service -Filter "Name='$ServiceId'" -ErrorAction SilentlyContinue }
@@ -92,13 +135,31 @@ function Get-CurrentTarget {
 # Comparable form of a path: no \\?\ prefix, no trailing backslash, lower case.
 function Format-PathKey([string]$P) { ($P -replace '^\\\\\?\\', '').TrimEnd('\').ToLowerInvariant() }
 function Set-Current([string]$Dir) {
+  try { Set-CurrentLink $Dir } catch { Fail $_.Exception.Message }
+  Write-Log "current -> $(Join-Path $AppDir "versions\$Dir")"
+}
+# The new link is made first (current.new), then the old one removed and the new one renamed: the moment without a
+# "current" link is as short as Windows allows (H-01; the updater puts a missing link back at its start). Throws.
+function Set-CurrentLink([string]$Dir) {
   $c = Join-Path $AppDir 'current'
+  $n = Join-Path $AppDir 'current.new'
   $target = Join-Path $AppDir "versions\$Dir"
-  if (-not (Test-Path -LiteralPath $target)) { Fail "version folder missing: $target" }
-  if (Test-Path -LiteralPath $c) { Get-CurrentTarget | Out-Null; & cmd.exe /d /c rmdir "$c" | Out-Null }
-  & cmd.exe /d /c mklink /J "$c" "$target" | Out-Null
-  if ((Get-CurrentTarget) -ne (Format-PathKey $target)) { Fail "could not point $c to $target" }
-  Write-Log "current -> $target"
+  if (-not (Test-Path -LiteralPath $target)) { throw "version folder missing: $target" }
+  $had = $false
+  if (Test-Path -LiteralPath $c) {
+    $item = Get-Item -LiteralPath $c -Force
+    if ($item.LinkType -ne 'Junction') { throw "$c exists but is not a junction: not touched" }
+    $had = $true
+  }
+  if (Test-Path -LiteralPath $n) {
+    if ((Get-Item -LiteralPath $n -Force).LinkType -ne 'Junction') { throw "$n exists but is not a junction: not touched" }
+    & cmd.exe /d /c rmdir "$n" | Out-Null
+  }
+  & cmd.exe /d /c mklink /J "$n" "$target" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "could not create $n" }
+  if ($had) { & cmd.exe /d /c rmdir "$c" | Out-Null }
+  & cmd.exe /d /c ren "$n" current | Out-Null
+  if ((Get-CurrentTarget) -ne (Format-PathKey $target)) { throw "could not point $c to $target" }
 }
 function Read-ReleaseInfo([string]$Dir) {
   $f = Join-Path $AppDir "versions\$Dir\release.json"
@@ -114,6 +175,75 @@ function Save-State([hashtable]$State) {
 function Read-State {
   $file = Join-Path $DataDir 'config\install-state.json'
   if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Raw | ConvertFrom-Json } else { $null }
+}
+# H-02: the store server (this release on) refuses to start while install-state.json carries "serverHold".
+# The file is rewritten in place: it keeps its permissions (the updater may change only this file).
+function Write-StateObject($Obj) {
+  $file = Join-Path $DataDir 'config\install-state.json'
+  $text = ($Obj | ConvertTo-Json -Depth 6)
+  $fs = New-Object IO.FileStream($file, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+  try { $b = (New-Object Text.UTF8Encoding $false).GetBytes($text); $fs.Write($b, 0, $b.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+}
+function Set-ServerHold([string]$Reason) {
+  $st = Read-State
+  if (-not $st) { return }
+  $hold = [ordered]@{ reason = $Reason; versionDir = $VersionDir; since = (Get-Date).ToUniversalTime().ToString('o'); by = 'setup';
+    resolveWith = 'clixsell-updater status / resolve, or setup of a fixed release (see docs/AUTO_UPDATE.md)' }
+  $st | Add-Member -NotePropertyName serverHold -NotePropertyValue ([pscustomobject]$hold) -Force
+  Write-StateObject $st
+}
+function Clear-ServerHold {
+  $st = Read-State
+  if ($st -and $st.PSObject.Properties['serverHold']) {
+    Write-Log "server hold removed by setup (an administrator is installing $VersionDir): $($st.serverHold.reason)"
+    $st.PSObject.Properties.Remove('serverHold')
+    Write-StateObject $st
+  }
+}
+$JournalFile = Join-Path $DataDir 'updates\journal.json'
+$FinalPhases = 'DONE', 'ABORTED', 'ROLLED_BACK', 'FAILED_NEEDS_ATTENTION', 'RESOLVED'
+function Read-Journal { if (Test-Path -LiteralPath $JournalFile) { Get-Content -LiteralPath $JournalFile -Raw | ConvertFrom-Json } else { $null } }
+# a FAILED_NEEDS_ATTENTION update that this (newer, verified) setup replaced: recorded as resolved
+function Resolve-FailedJournal {
+  $j = Read-Journal
+  if ($j -and "$($j.phase)" -eq 'FAILED_NEEDS_ATTENTION') {
+    $j.phase = 'RESOLVED'; $j.message = "resolved by setup of ${VersionDir}: $($j.message)"; $j.at = (Get-Date).ToUniversalTime().ToString('o')
+    [IO.File]::WriteAllText($JournalFile, ($j | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+    Write-Log "the failed automatic update $($j.toDir) is recorded as resolved by this setup"
+  }
+}
+
+# M-02: version folders are immutable (setup copies a file only when it is missing). The folder must match its own
+# SHA256SUMS: a damaged folder is reported, never half replaced while a program runs from it.
+function Test-VersionFolder([string]$Dir, [bool]$ServerMode) {
+  $root = Join-Path $AppDir "versions\$Dir"
+  $sums = Join-Path $root 'SHA256SUMS'
+  if (-not (Test-Path -LiteralPath $sums)) { Fail "versions\$Dir has no SHA256SUMS" }
+  $bad = New-Object Collections.Generic.List[string]
+  foreach ($line in [IO.File]::ReadAllLines($sums)) {
+    if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { continue }
+    $rel = $Matches[2]; $want = $Matches[1]
+    $f = Join-Path $root ($rel -replace '/', '\')
+    if (-not (Test-Path -LiteralPath $f)) {
+      if (-not $ServerMode -and $rel.StartsWith('server/')) { continue }   # cashier computers get no server program
+      $bad.Add("missing $rel"); continue
+    }
+    if ((Get-Sha256 $f) -ne $want) { $bad.Add("changed $rel") }
+  }
+  if ($bad.Count -gt 0) { Fail "the program folder versions\$Dir is damaged ($(($bad | Select-Object -First 5) -join ', ')). Uninstall ClixSell (store data is kept) and run setup again." }
+  Write-Log "versions\$Dir verified against its SHA256SUMS"
+}
+
+# M-04: SQLite's own integrity check of a database COPY, with the store server program being installed
+# (read-only "db-check"; no server, no Spring). Fails setup when the copy is not sound.
+function Test-DatabaseCopy([string]$Copy) {
+  $rel = Join-Path $AppDir "versions\$VersionDir"
+  $tmp = Join-Path $DataDir 'updates\tmp'
+  New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+  $out = @(& (Join-Path $rel 'runtime\bin\java.exe') "-Djava.io.tmpdir=$tmp" "-Dorg.sqlite.tmpdir=$tmp" -jar (Join-Path $rel 'server\clixsell-backend.jar') db-check --database $Copy 2>&1 | ForEach-Object { "$_" })
+  $last = if ($out.Count) { $out[-1] } else { '' }
+  if ($LASTEXITCODE -ne 0 -or -not $last.StartsWith('OK ')) { Fail "the pre-install backup failed the SQLite integrity check: $last" }
+  Write-Log "pre-install backup checked by SQLite: $last"
 }
 
 # Settings file of the app: written ONLY when none exists (never overwrites the store's settings).
@@ -184,10 +314,10 @@ function Write-UpdaterTestConfig {
   if ((Get-Content -LiteralPath $UpdateTrustFile -Raw) -cmatch 'PRIVATE KEY|privateKey') { Fail 'the trust file looks like it contains a private key' }
   $trustCopy = Join-Path $DataDir 'config\update-test-trust.json'
   Copy-Item -LiteralPath $UpdateTrustFile -Destination $trustCopy -Force
-  $out = [ordered]@{}
-  foreach ($p in $cfg.PSObject.Properties) { $out[$p.Name] = $p.Value }
-  $out['testTrustFile'] = $trustCopy
-  [IO.File]::WriteAllText((Join-Path $DataDir 'config\updater.json'), ($out | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+  $updCfg = [ordered]@{}
+  foreach ($p in $cfg.PSObject.Properties) { $updCfg[$p.Name] = $p.Value }
+  $updCfg['testTrustFile'] = $trustCopy
+  [IO.File]::WriteAllText((Join-Path $DataDir 'config\updater.json'), ($updCfg | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
   Write-Log "TEST update configuration written (channel $($cfg.channel), feed $($cfg.feedUrl)): this computer accepts TEST-signed updates only"
 }
 
@@ -202,7 +332,7 @@ function Install-Updater([bool]$ServerMode) {
   $svcDir = Join-Path $AppDir 'service'
   New-Item -ItemType Directory -Path $svcDir -Force | Out-Null
   Copy-Item -LiteralPath $exeSrc -Destination (Join-Path $svcDir "$UpdaterId.exe") -Force
-  $xml = New-ClixSellUpdaterXml $AppDir $DataDir                         # throws if any safety rule fails
+  $xml = New-ClixSellUpdaterXml $AppDir $DataDir $VersionDir             # throws if any safety rule fails (runs from versions\<VersionDir>)
   [IO.File]::WriteAllText((Join-Path $svcDir "$UpdaterId.xml"), $xml, (New-Object Text.UTF8Encoding $false))
   $updates = Join-Path $DataDir 'updates'
   New-Item -ItemType Directory -Path (Join-Path $updates 'logs') -Force | Out-Null
@@ -222,6 +352,8 @@ function Install-Updater([bool]$ServerMode) {
   Invoke-Icacls (Join-Path $AppDir 'versions') @('/grant', "${who}:(OI)(CI)M")
   Invoke-Icacls $AppDir @('/grant', "${who}:(AD)")                       # this folder only: may create the "current" link
   Invoke-Icacls (Join-Path $AppDir 'current') @('/grant', "${who}:(D)", '/L')   # the link itself (not its target)
+  # its own service definition ONLY (it repoints it to a newly installed version; no right to create files there)
+  Invoke-Icacls (Join-Path $svcDir "$UpdaterId.xml") @('/grant', "${who}:M")
   Invoke-Icacls (Join-Path $DataDir 'config') @('/grant', "${who}:(OI)(CI)RX")
   # the installer's record (downgrade guard): the updater may set values, nothing else
   # (.NET registry API: the Get-Acl cmdlet could not resolve this registry path in Windows PowerShell 5.1)
@@ -273,6 +405,104 @@ function Remove-Updater {
   }
 }
 
+# ── Update lock, interrupted automatic update, update gate (review M-01 / M-03) ─────────────────
+$UpdLockFile = Join-Path $DataDir 'updates\updater.lock'
+# The updater holds updates\updater.lock while it works; setup holds it (no sharing) while it installs, so an updater
+# started by anyone in the meantime refuses instead of changing the same files.
+function Lock-Updates {
+  if (-not (Test-Path -LiteralPath (Join-Path $DataDir 'updates'))) { return $null }
+  try { return [IO.File]::Open($UpdLockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+  catch { return 'busy' }
+}
+# The installed updater repairs an update that a power failure or a stop interrupted (as it would at its own start).
+function Repair-InterruptedUpdate {
+  $j = Read-Journal
+  if (-not $j -or $FinalPhases -contains "$($j.phase)") { return $null }
+  $st = Read-State
+  $cands = @()
+  if ($st -and $st.PSObject.Properties['versionDir']) { $cands += "$($st.versionDir)" }
+  $cands += "$($j.fromDir)"
+  $rel = $null
+  foreach ($c in $cands) {
+    $d = Join-Path $AppDir "versions\$c"
+    if ((Test-Path -LiteralPath (Join-Path $d 'updater\clixsell-updater.jar')) -and (Test-Path -LiteralPath (Join-Path $d 'runtime\bin\java.exe'))) { $rel = $d; break }
+  }
+  if (-not $rel) { return "an automatic update was interrupted ($($j.phase)) and no installed updater can repair it" }
+  Write-Log "an automatic update was interrupted ($($j.phase) $($j.fromDir) -> $($j.toDir)): repairing it with the installed updater first"
+  $out = @(& (Join-Path $rel 'runtime\bin\java.exe') -jar (Join-Path $rel 'updater\clixsell-updater.jar') recover --app-dir $AppDir --data-dir $DataDir 2>&1 | ForEach-Object { "$_" })
+  Write-Log "updater recover (exit $LASTEXITCODE): $($out -join ' | ')"
+  $j = Read-Journal
+  if ($j -and $FinalPhases -notcontains "$($j.phase)") { return "the interrupted automatic update could not be repaired (journal $($j.phase)); see $LogDir" }
+  return $null
+}
+# POST /api/system/update-gate on this computer with the server's own token (administrators can read it).
+function Invoke-UpdateGate([string]$Body) {
+  $tokenFile = Join-Path $DataDir 'data\update-gate.token'
+  if (-not (Test-Path -LiteralPath $tokenFile)) { return @{ Status = 404; Body = '' } }
+  $token = (Get-Content -LiteralPath $tokenFile -Raw).Trim()
+  $req = [Net.HttpWebRequest]::Create("http://127.0.0.1:$Port/api/system/update-gate")
+  $req.Method = 'POST'; $req.ContentType = 'application/json'; $req.Timeout = 15000; $req.Proxy = $null
+  $req.Headers.Add('X-ClixSell-Update-Token', $token)
+  $bytes = [Text.Encoding]::UTF8.GetBytes($Body); $req.ContentLength = $bytes.Length
+  $resp = $null
+  try {
+    $rs = $req.GetRequestStream(); $rs.Write($bytes, 0, $bytes.Length); $rs.Close()
+    $resp = $req.GetResponse()
+  } catch [Net.WebException] {
+    $resp = $_.Exception.Response
+    if (-not $resp) { return @{ Status = 0; Body = '' } }
+  }
+  try { $code = [int]$resp.StatusCode; $txt = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() } finally { $resp.Close() }
+  @{ Status = $code; Body = $txt }
+}
+# M-01: a running store server is stopped only through the update gate, exactly like an automatic update:
+# no open cash shift, no write in progress, no sale in the last minute; new writes are refused from then on.
+# Returns $null (gate closed or nothing to protect) or the reason setup must stop.
+function Close-GateForSetup {
+  if ((Get-Health $Port) -ne 'UP') { Write-Log 'store server not answering: nothing to protect'; return $null }
+  $g = Invoke-UpdateGate '{"action":"close","leaseSeconds":1800,"quietSeconds":60}'
+  if ($g.Status -eq 200) { Write-Log 'update gate CLOSED for setup (new writes refused until the server restarts)'; return $null }
+  if ($g.Status -eq 409) {
+    $why = @()
+    if ($g.Body -match 'OPEN_SHIFTS') { $why += 'close all open cash shifts first' }
+    if ($g.Body -match 'WRITE_IN_PROGRESS|RECENT_ACTIVITY') { $why += 'the store is selling right now: wait one minute after the last sale' }
+    return "ClixSell is in use: $($why -join '; '). Nothing was changed; run setup again afterwards."
+  }
+  if ($g.Status -eq 404) { Write-Log 'WARNING: this server version has no update gate; stopping it without that protection'; return $null }
+  return "the store server's update gate did not answer (HTTP $($g.Status)); nothing was changed"
+}
+function Write-Result([string]$Text) { if ($ResultFile) { [IO.File]::WriteAllText($ResultFile, $Text, (New-Object Text.UTF8Encoding $false)) } }
+
+# ── Prepare (before setup copies any file) ──────────────────────────────────────────────────────
+if ($Action -eq 'Prepare') {
+  Write-Log "prepare ($InstallMode): updater, interrupted updates, update gate"
+  $refuse = $null
+  Stop-Updater
+  $lk = Lock-Updates
+  if ($lk -eq 'busy') { $refuse = 'another ClixSell update or recovery is running on this computer; try again in a few minutes' }
+  elseif ($lk) { $lk.Dispose() }
+  if (-not $refuse) { $refuse = Repair-InterruptedUpdate }
+  if (-not $refuse -and $InstallMode -eq 'server') {
+    $svc = Get-OurService
+    Assert-ServiceIsOurs $svc
+    if ($svc -and $svc.State -ne 'Stopped') {
+      $refuse = Close-GateForSetup
+      if (-not $refuse) {
+        Stop-Service -Name $ServiceId
+        Write-Log 'store server stopped (graceful) before setup copies files'
+      }
+    }
+  }
+  if ($refuse) {
+    Write-Log "REFUSED: $refuse"
+    Write-Result $refuse
+    if (Get-UpdaterService) { Start-Service -Name $UpdaterId -ErrorAction SilentlyContinue }
+    exit 10
+  }
+  Write-Result ''
+  exit 0
+}
+
 # ── Uninstall ───────────────────────────────────────────────────────────────────────────────────
 if ($Action -eq 'Uninstall') {
   Write-Log "uninstall (ProgramData is never touched)"
@@ -286,8 +516,13 @@ if ($Action -eq 'Uninstall') {
     for ($i = 0; $i -lt 20 -and (Get-OurService); $i++) { Start-Sleep -Seconds 1 }
     Write-Log "service unregistered: $(-not (Get-OurService))"
   }
-  $c = Join-Path $AppDir 'current'
-  if (Test-Path -LiteralPath $c) { Get-CurrentTarget | Out-Null; & cmd.exe /d /c rmdir "$c" | Out-Null; Write-Log 'removed the current link (link only)' }
+  foreach ($l in 'current', 'current.new') {
+    $c = Join-Path $AppDir $l
+    if (Test-Path -LiteralPath $c) {
+      if ((Get-Item -LiteralPath $c -Force).LinkType -ne 'Junction') { Fail "$c exists but is not a junction: not touched" }
+      & cmd.exe /d /c rmdir "$c" | Out-Null; Write-Log "removed the $l link (link only)"
+    }
+  }
   foreach ($f in "service\$ServiceId.xml", "service\$ServiceId.exe") {
     $p = Join-Path $AppDir $f
     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
@@ -312,7 +547,14 @@ $newInfo = Read-ReleaseInfo $VersionDir
 if (-not $newInfo) { Fail "release.json missing in versions\$VersionDir" }
 foreach ($d in 'config', 'logs') { New-Item -ItemType Directory -Path (Join-Path $DataDir $d) -Force | Out-Null }
 Stop-Updater                                                              # before anything changes
+$pending = Repair-InterruptedUpdate                                       # normally done already by -Action Prepare
+if ($pending) { Fail $pending }
 $state = Read-State
+# H-05: from here on a failure restores what -Action Prepare stopped (previous version current, server, updater)
+$script:Recovery = @{ Mode = $(if ($Action -eq 'InstallServer') { 'server' } else { 'cashier' }); Phase = 'before-start';
+  PreviousDir = $(if ($state -and $state.PSObject.Properties['versionDir']) { "$($state.versionDir)" } else { '' }) }
+$UpdLock = Lock-Updates                                                   # M-03: no updater run while setup works
+if ($UpdLock -eq 'busy') { Fail 'another ClixSell update or recovery holds the update lock; try again in a few minutes' }
 Write-Log "$Action $($newInfo.version)+$($newInfo.build) commit $($newInfo.sourceCommit) schema $($newInfo.schemaLatest); previous: $(if ($state) { $state.versionDir } else { 'none' })"
 
 # never go back to an older release or schema (a migrated database must not meet older programs)
@@ -322,6 +564,8 @@ if ($state -and $state.PSObject.Properties['schema'] -and [int]$state.schema -gt
 # ── Cashier ─────────────────────────────────────────────────────────────────────────────────────
 if ($Action -eq 'InstallCashier') {
   if (Get-OurService) { Fail "this computer runs the $ServiceId service (store server): use Store server mode, or uninstall first" }
+  Test-VersionFolder $VersionDir $false
+  $script:Recovery = @{ Mode = 'cashier'; Phase = 'before-start'; PreviousDir = $(if ($state -and $state.PSObject.Properties['versionDir']) { "$($state.versionDir)" } else { '' }) }
   Set-Current $VersionDir
   if ($ServerHost) {
     if ($ServerHost -notmatch '^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$' -or $ServerPort -lt 1 -or $ServerPort -gt 65535) { Fail "invalid server address '$($ServerHost):$ServerPort'" }
@@ -332,6 +576,7 @@ if ($Action -eq 'InstallCashier') {
   Save-State @{ mode = 'cashier'; version = $newInfo.version; build = [int]$newInfo.build; schema = (Get-SchemaNumber $newInfo);
     versionDir = $VersionDir; sourceCommit = $newInfo.sourceCommit; installedAt = (Get-Date).ToString('s') }
   Grant-UpdaterInstallState
+  $script:Recovery = $null
   Write-Log 'cashier installation done (app and updater; no store server, no database)'
   exit 0
 }
@@ -353,19 +598,33 @@ $svc = Get-OurService
 Assert-ServiceIsOurs $svc
 $previousDir = if ($state -and $state.PSObject.Properties['versionDir']) { "$($state.versionDir)" } else { '' }
 $oldInfo = if ($previousDir) { Read-ReleaseInfo $previousDir } else { $null }
+$script:Recovery = @{ Mode = 'server'; Phase = 'before-start'; PreviousDir = $(if ($svc) { $previousDir } else { '' }); NewDir = $VersionDir;
+  NewSchema = (Get-SchemaNumber $newInfo); SchemaChanged = ($state -and $state.PSObject.Properties['schema'] -and [int]$state.schema -ne (Get-SchemaNumber $newInfo)); Backup = '' }
 
 if ($svc) {
-  # upgrade / repair: graceful stop first, so nothing writes the database while it is copied
-  if ($svc.State -ne 'Stopped') { Stop-Service -Name $ServiceId; Write-Log 'service stopped (graceful)' }
+  # upgrade / repair: normally already stopped by -Action Prepare through the update gate (M-01)
+  if ($svc.State -ne 'Stopped') {
+    $why = Close-GateForSetup
+    if ($why) { $script:Recovery = $null; if (Get-UpdaterService) { Start-Service -Name $UpdaterId -ErrorAction SilentlyContinue }; Fail $why }
+    Stop-Service -Name $ServiceId; Write-Log 'service stopped (graceful)'
+  }
 } elseif (-not (Test-PortFree $Port)) {
   Fail "port $Port is already used by another program on this computer"
 }
+Test-VersionFolder $VersionDir $true
 if (Test-Path -LiteralPath $db) {
   # any existing database (upgrade, repair, or reinstall after an uninstall) is copied BEFORE a possibly newer
-  # server starts and migrates it; the copy is checked byte for byte
+  # server starts and migrates it; it must have been closed cleanly, and the copy is checked byte for byte AND by
+  # SQLite itself (M-04)
+  foreach ($sfx in '-journal', '-wal') {
+    $f = "$db$sfx"
+    if ((Test-Path -LiteralPath $f) -and (Get-Item -LiteralPath $f).Length -gt 0) { Fail "the store database was not closed cleanly ($(Split-Path -Leaf $f) is not empty): start the installed version once so it repairs the database, then run setup again" }
+  }
   $copy = Join-Path $DataDir ('backups\pre-install-{0}-{1}.db' -f $VersionDir, (Get-Date -Format 'yyyyMMdd-HHmmss'))
   Copy-Item -LiteralPath $db -Destination $copy
   if ((Get-Sha256 $copy) -ne (Get-Sha256 $db)) { Fail 'the pre-install backup copy does not match the database' }
+  Test-DatabaseCopy $copy
+  $script:Recovery.Backup = $copy
   Write-Log "pre-install backup of the existing database: $copy"
 }
 
@@ -432,10 +691,13 @@ Set-ConfigAcl $true
 Install-Updater $true                                                     # after the ACLs above (they reset folders)
 Write-ClientConfigIfMissing @{ mode = 'store-server'; serverUrl = "http://127.0.0.1:$Port/api"; server = @{ autoStart = $false } }
 
+Clear-ServerHold                                                          # an administrator is installing: the hold ends here
+$script:Recovery.Phase = 'new-started'
 Start-Service -Name $ServiceId
 if (-not (Wait-Health $Port 180)) {
   Write-Log "the new version did not answer /api/health within 180 s"
   if ($svc -and $previousDir -and $oldInfo -and (Get-SchemaNumber $oldInfo) -eq (Get-SchemaNumber $newInfo) -and $previousDir -ne $VersionDir) {
+    $script:Recovery.SchemaChanged = $false
     Stop-Service -Name $ServiceId -ErrorAction SilentlyContinue
     Set-Current $previousDir
     Start-Service -Name $ServiceId
@@ -448,5 +710,7 @@ Save-State @{ mode = 'server'; version = $newInfo.version; build = [int]$newInfo
   versionDir = $VersionDir; previousVersionDir = $previousDir; bindAddress = $BindAddress; sourceCommit = $newInfo.sourceCommit;
   installedAt = (Get-Date).ToString('s') }
 Grant-UpdaterInstallState
+Resolve-FailedJournal
+$script:Recovery = $null
 Write-Log "store server ready: http://127.0.0.1:$Port/api/health = UP"
 exit 0

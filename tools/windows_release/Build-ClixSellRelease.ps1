@@ -369,7 +369,7 @@ try {
   $refused = $false
   try { $null = New-ClixSellServiceXml 'C:\Program Files\ClixSell' 'C:\Program Files\ClixSell\data' '127.0.0.1' 8080 } catch { $refused = $true }
   if (-not $refused) { Stop-Build 'The service checks accepted store data inside the program folder.' }
-  $null = New-ClixSellUpdaterXml 'C:\Program Files\ClixSell' 'C:\ProgramData\ClixSell'
+  $null = New-ClixSellUpdaterXml 'C:\Program Files\ClixSell' 'C:\ProgramData\ClixSell' '1.0.0-0000000'
   Add-Check 'Service files (WinSW + production template)' "$($lock.product) $($lock.version) sha256 $winswHash, Authenticode: $winswSig; templates valid (server 127.0.0.1 and 0.0.0.0, updater), unsafe input refused"
 
   # ── 7. Notices, version information ──────────────────────────────────────────────────────
