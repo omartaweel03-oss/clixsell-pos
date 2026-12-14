@@ -225,4 +225,31 @@ void main() {
       expect(on, isNot(contains('- main')));
     },
   );
+  test(
+    'E2E: a script-wide variable is never assigned again under another letter case '
+    '(PowerShell names are case-insensitive)',
+    () {
+      final topLevel = RegExp(
+        r'^\$([A-Za-z][A-Za-z0-9]*)\s*=',
+        multiLine: true,
+      ).allMatches(e2e).map((m) => m.group(1)!).toSet();
+      final assigned = RegExp(
+        r'^\s+\$([A-Za-z][A-Za-z0-9]*)\s*=',
+        multiLine: true,
+      ).allMatches(e2e).map((m) => m.group(1)!);
+      for (final name in assigned) {
+        for (final top in topLevel) {
+          if (name != top && name.toLowerCase() == top.toLowerCase()) {
+            fail('\$$name overwrites the script variable \$$top');
+          }
+        }
+      }
+      // the updater jar used to publish TEST manifests keeps its meaning for the whole run
+      expect(
+        e2e,
+        contains(r"$Jar = Join-Path $Base 'updater\clixsell-updater.jar'"),
+      );
+      expect(e2e, contains(r'$serverJar = Join-Path $AppDir'));
+    },
+  );
 }

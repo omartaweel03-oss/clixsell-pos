@@ -389,13 +389,13 @@ try {
     $journal = [ordered]@{ phase = 'STOPPING'; fromDir = $DirA; toDir = '1.0.8-d8d8d8d'; fromBuild = [int]$InfoA.build; toBuild = [int]$InfoA.build + 8
       fromSchema = $SchemaA; toSchema = $SchemaA; sequence = 8; backup = $null; message = 'E2E: interrupted before setup'; at = (Get-Date).ToUniversalTime().ToString('o') }
     Write-Utf8 (Join-Path $DataDir 'updates\journal.json') ($journal | ConvertTo-Json)
-    $jar = Join-Path $AppDir "versions\$DirA\server\clixsell-backend.jar"
-    $jarHash = Sha $jar; $jarTime = (Get-Item -LiteralPath $jar).LastWriteTimeUtc
+    $serverJar = Join-Path $AppDir "versions\$DirA\server\clixsell-backend.jar"
+    $serverJarHash = Sha $serverJar; $serverJarTime = (Get-Item -LiteralPath $serverJar).LastWriteTimeUtc
     $code = Install-Setup @('/MODE=server') 'A-same-version-repair'
     Check ($code -eq 0) "same-version setup (repair) succeeds (exit $code)"
     Check ((Get-JournalPhase) -eq 'ABORTED') "the interrupted automatic update was repaired by setup first (journal $(Get-JournalPhase)) (M-03)"
     $hl = Get-SetupHelperLog
-    Check ((Sha $jar) -eq $jarHash -and (Get-Item -LiteralPath $jar).LastWriteTimeUtc -eq $jarTime) 'no program file of the installed version was replaced (M-02)'
+    Check ((Sha $serverJar) -eq $serverJarHash -and (Get-Item -LiteralPath $serverJar).LastWriteTimeUtc -eq $serverJarTime) 'no program file of the installed version was replaced (M-02)'
     Check ($hl -match 'verified against its SHA256SUMS') 'version folder verified against SHA256SUMS'
     Check ($hl -match 'pre-install backup checked by SQLite: OK integrity ok') 'pre-install database backup passed SQLite integrity_check (M-04)'
     Check ((Wait-Health) -and (Get-CurrentDir) -eq $DirA) 'store server healthy on A after the repair setup'
