@@ -4,7 +4,7 @@ Definition and checks only — **nothing here installs a service**. See `docs/WI
 
 | File | Purpose |
 |---|---|
-| `ClixSellServer.xml.template` | production WinSW definition (`ClixSellServer`, Automatic delayed, `NT SERVICE\ClixSellServer`, java.exe, graceful stop, bounded restarts, production-only flags, data in ProgramData) |
+| `ClixSellServer.xml.template` | production WinSW definition (`ClixSellServer`, Automatic (not delayed), `NT SERVICE\ClixSellServer`, java.exe, graceful stop, bounded restarts, production-only flags, data in ProgramData) |
 | `ClixSellService.Common.ps1` | `New-ClixSellServiceXml` (fill + validate), `Test-ClixSellServiceXml`, `Test-ClixSellServiceInputs` |
 | `New-ClixSellServiceConfig.ps1` | preview: writes one validated definition file, installs nothing |
 | `winsw.lock.json` | the pinned WinSW 2.12.0 file (official URL, SHA-256, size; upstream is unsigned) |

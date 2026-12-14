@@ -223,6 +223,7 @@ void main() {
       final on = wf.substring(wf.indexOf('on:'), wf.indexOf('permissions:'));
       expect(on, contains('- feature/graduation-stability-fixes'));
       expect(on, contains('- feature/graduation-desktop-final'));
+      expect(on, contains('- feature/graduation-windows-real-fixes'));
       expect(on, isNot(contains('- main')));
     },
   );

@@ -77,7 +77,7 @@ The server is never stopped by the app. In P-A1 the test server is stopped with
 ### Windows service (investigated, not installed)
 
 For the commercial product the server on the main computer should be a **Windows service**
-(automatic delayed start, restart on failure, runs before anyone logs in, dedicated low-privilege
+(automatic start with Windows — not delayed, see docs/WINDOWS_REAL_TEST_FIXES.md —, restart on failure, runs before anyone logs in, dedicated low-privilege
 account such as `NT SERVICE\ClixSellServer`, stopped gracefully by Windows). Options:
 
 * **WinSW** (MIT, one small exe + XML): simplest. Whether its stop reaches Spring's graceful shutdown

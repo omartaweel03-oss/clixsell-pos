@@ -646,6 +646,19 @@ if (-not $svc) {
   if ($svc.StartName -ne "NT SERVICE\$ServiceId") { & (Join-Path $svcDir "$ServiceId.exe") uninstall | Out-Null; Fail "the service would run as '$($svc.StartName)', not NT SERVICE\${ServiceId}: removed again" }
   Write-Log "service registered: StartMode $($svc.StartMode), account $($svc.StartName)"
 }
+# The store server starts WITH Windows, not "Automatic (Delayed Start)": after a restart the app opened right after
+# logon found no server for about two minutes (real Windows test 2026-12-14). Also corrects installations made by
+# earlier builds (Windows keeps a registered service's start settings when setup runs again).
+& sc.exe config $ServiceId start= auto | Out-Null
+$svcKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceId"
+$svcProps = Get-ItemProperty -LiteralPath $svcKey -ErrorAction SilentlyContinue
+if ($svcProps -and $svcProps.PSObject.Properties['DelayedAutostart'] -and [int]$svcProps.DelayedAutostart -ne 0) {
+  Set-ItemProperty -LiteralPath $svcKey -Name DelayedAutostart -Value 0 -Type DWord
+}
+$svcProps = Get-ItemProperty -LiteralPath $svcKey -ErrorAction SilentlyContinue
+$delayedNow = if ($svcProps -and $svcProps.PSObject.Properties['DelayedAutostart']) { [int]$svcProps.DelayedAutostart } else { 0 }
+if ([int]$svcProps.Start -ne 2 -or $delayedNow -ne 0) { Fail "the store server could not be set to start with Windows (Start $($svcProps.Start), DelayedAutostart $delayedNow)" }
+Write-Log 'service start: Automatic with Windows (no delayed start)'
 
 # programs readable by the service account (explicit, in addition to the default Users rule)
 & icacls.exe (Join-Path $AppDir 'versions') /grant "NT SERVICE\${ServiceId}:(OI)(CI)RX" | Out-Null

@@ -52,7 +52,8 @@ class _LoginPageState extends State<LoginPage> {
         _error = switch (e.code) {
           'ACCOUNT_LOCKED' => s.loginLocked,
           'ACCOUNT_DISABLED' => s.loginDisabled,
-          'NETWORK_ERROR' => s.networkError,
+          // nothing is sent again by itself: the person signs in again when ready
+          'NETWORK_ERROR' => s.loginServerUnavailable,
           _ => e.isUnauthorized ? s.loginInvalid : s.requestFailed(e.message),
         };
       });

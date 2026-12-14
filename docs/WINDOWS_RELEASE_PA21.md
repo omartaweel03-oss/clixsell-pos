@@ -26,7 +26,8 @@ ClixSell-Release-1.0.0-<commit7>\
   SHA256SUMS                 "<sha256>  <relative/path>" for every file except itself (sha256sum format)
   BUILD-VERIFICATION.txt     every check the build made, with its result
   THIRD-PARTY-NOTICES.txt    bundled licences (runtime\legal holds the full Java notices)
-  app\                       ClixSellPOS.exe, flutter_windows.dll, plugin DLLs, data\ (Flutter release build)
+  app\                       ClixSellPOS.exe, flutter_windows.dll, plugin DLLs, data\ (Flutter release build),
+                             Microsoft C++ runtime DLLs (app-local, Microsoft-signed; docs/WINDOWS_REAL_TEST_FIXES.md)
   server\clixsell-backend.jar
   runtime\                   jlink runtime (bin\java.exe, bin\javaw.exe, legal\, release)
   config\                    clixsell-client.store-server.json, clixsell-client.cashier.json, README.txt

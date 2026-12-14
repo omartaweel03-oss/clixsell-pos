@@ -233,6 +233,14 @@ function Write-UpdaterConfig([string]$Path, [string]$Environment = 'test') {
   Write-Utf8 $Path (@{ environment = $Environment; channel = 'test'; feedUrl = "http://127.0.0.1:$FeedPort/"; checkIntervalHours = 6; initialDelaySeconds = 5; deferredRetryMinutes = 30 } | ConvertTo-Json)
 }
 
+# the store server starts WITH Windows (no "Automatic (Delayed Start)"; real Windows test 2026-12-14)
+function Get-ServerStartSetting {
+  $p = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\ClixSellServer' -ErrorAction SilentlyContinue
+  if (-not $p) { return 'missing' }
+  $delayed = if ($p.PSObject.Properties['DelayedAutostart']) { [int]$p.DelayedAutostart } else { 0 }
+  "Start=$([int]$p.Start) DelayedAutostart=$delayed"
+}
+
 # ── least privilege, checked on the installed system ────────────────────────────────────────────
 function Test-LeastPrivilege([bool]$ServerMode) {
   $u = Get-CimInstance Win32_Service -Filter "Name='ClixSellUpdater'"
@@ -295,6 +303,7 @@ try {
     Check ((Get-CurrentDir) -eq $DirA) "current -> $DirA"
     Check ((Get-Service ClixSellUpdater).Status -eq 'Running') 'updater service running after setup'
     Check (Test-UpdaterRunsFrom $DirA) "updater service runs from versions\$DirA (not through current) (H-01)"
+    Check ((Get-ServerStartSetting) -eq 'Start=2 DelayedAutostart=0') "store server starts with Windows at once, not delayed ($(Get-ServerStartSetting))"
     Test-LeastPrivilege $true
     $status = (& (Join-Path $AppDir 'current\runtime\bin\java.exe') -jar (Join-Path $AppDir 'current\updater\clixsell-updater.jar') status --app-dir $AppDir --data-dir $DataDir) -join "`n"
     Write-Host $status
@@ -391,8 +400,12 @@ try {
     Write-Utf8 (Join-Path $DataDir 'updates\journal.json') ($journal | ConvertTo-Json)
     $serverJar = Join-Path $AppDir "versions\$DirA\server\clixsell-backend.jar"
     $serverJarHash = Sha $serverJar; $serverJarTime = (Get-Item -LiteralPath $serverJar).LastWriteTimeUtc
+    # an installation made by an earlier build: "Automatic (Delayed Start)"; the repair setup must correct it
+    & sc.exe config ClixSellServer start= delayed-auto | Out-Null
+    Check ((Get-ServerStartSetting) -eq 'Start=2 DelayedAutostart=1') "simulated earlier installation: store server on delayed start ($(Get-ServerStartSetting))"
     $code = Install-Setup @('/MODE=server') 'A-same-version-repair'
     Check ($code -eq 0) "same-version setup (repair) succeeds (exit $code)"
+    Check ((Get-ServerStartSetting) -eq 'Start=2 DelayedAutostart=0') "setup removed the delayed start of the earlier installation ($(Get-ServerStartSetting))"
     Check ((Get-JournalPhase) -eq 'ABORTED') "the interrupted automatic update was repaired by setup first (journal $(Get-JournalPhase)) (M-03)"
     $hl = Get-SetupHelperLog
     Check ((Sha $serverJar) -eq $serverJarHash -and (Get-Item -LiteralPath $serverJar).LastWriteTimeUtc -eq $serverJarTime) 'no program file of the installed version was replaced (M-02)'

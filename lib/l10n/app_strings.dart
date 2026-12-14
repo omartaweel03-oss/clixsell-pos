@@ -208,6 +208,11 @@ class AppStrings {
   String get loadFailedTitle =>
       _t('Could not load products', 'تعذّر تحميل المنتجات');
   String get retry => _t('Try again', 'إعادة المحاولة');
+  String get loginServerUnavailable => _t(
+    'ClixSell could not reach its server. If ClixSell or the computer has just started, wait a moment, '
+        'then sign in again.',
+    'تعذّر على ClixSell الوصول إلى خادمه. إن كان ClixSell أو الجهاز قد بدأ للتو، فانتظر قليلاً ثم سجّل الدخول مجدداً.',
+  );
   String get networkError => _t(
     "Can't reach the server. Check that the backend is running.",
     'تعذّر الاتصال بالخادم. تأكد من أن الخادم يعمل.',
@@ -975,17 +980,24 @@ class AppStrings {
     'Manual changes (with their reason), sales and returns, newest first, in pieces.',
     'التعديلات اليدوية (مع السبب) والمبيعات والمرتجعات، الأحدث أولاً، بالقطعة.',
   );
-  String get stockHistoryEmpty => _t('No stock movements yet.', 'لا توجد حركات مخزون بعد.');
+  String get stockHistoryEmpty =>
+      _t('No stock movements yet.', 'لا توجد حركات مخزون بعد.');
   String get stockKindSold => _t('Sold', 'مبيع');
   String get stockKindReturned => _t('Returned', 'مرتجع');
   String get stockKindAdjusted => _t('Changed by hand', 'تعديل يدوي');
   String get stockReasonShort => _t('Reason', 'السبب');
-  String get stockReasonLabel => _t('Reason for the stock change (optional)', 'سبب تعديل المخزون (اختياري)');
+  String get stockReasonLabel => _t(
+    'Reason for the stock change (optional)',
+    'سبب تعديل المخزون (اختياري)',
+  );
   String get stockReasonHelper => _t(
     'For example: counted, damaged, expired. Kept in the stock history.',
     'مثلاً: جرد، تالف، منتهي الصلاحية. يُحفظ في سجل حركة المخزون.',
   );
-  String get stockReasonInvalid => _t('Enter 3–200 characters, or leave it empty.', 'أدخل 3–200 حرف، أو اتركه فارغاً.');
+  String get stockReasonInvalid => _t(
+    'Enter 3–200 characters, or leave it empty.',
+    'أدخل 3–200 حرف، أو اتركه فارغاً.',
+  );
   String get systemAdminOnly => _t('System Admin only', 'لمدير النظام فقط');
   String get backupSystemAdminOnly => _t(
     'The database holds every store, so only the System Admin makes backups.',

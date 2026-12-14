@@ -90,7 +90,7 @@ void main() {
   );
 
   test(
-    'cashier computer (Mode B): never starts a server, reports the main computer unreachable',
+    'cashier computer (Mode B): never starts a server; waits a bounded 45 s for the main computer, then reports it unreachable',
     () async {
       final f = _Fake(upAfterPolls: 0);
       final config = DesktopConfig.parse(
@@ -98,19 +98,32 @@ void main() {
         directory: r'C:\App',
         windows: true,
       );
-      final r = await f.launcher(config).connect();
+      final phases = <LaunchPhase>[];
+      final r = await f.launcher(config).connect(onPhase: phases.add);
       expect(r.outcome, LaunchOutcome.unreachable);
+      expect(r.waited, const Duration(seconds: 45));
       expect(f.starts, isEmpty);
+      expect(f.probes, 1 + 45); // bounded: one check per second, then it stops
+      expect(phases, [
+        LaunchPhase.checking,
+        LaunchPhase.waitingForMainComputer,
+      ]);
     },
   );
 
   test(
-    'store server without auto-start: unreachable, nothing started',
+    'store server without auto-start (Windows service): waits a bounded 3 minutes, then unreachable; nothing started',
     () async {
       final f = _Fake(upAfterPolls: 0);
-      final r = await f.launcher(_storeServer(autoStart: false)).connect();
+      final phases = <LaunchPhase>[];
+      final r = await f
+          .launcher(_storeServer(autoStart: false))
+          .connect(onPhase: phases.add);
       expect(r.outcome, LaunchOutcome.unreachable);
+      expect(r.waited, const Duration(minutes: 3));
       expect(f.starts, isEmpty);
+      expect(f.probes, 1 + 180);
+      expect(phases, [LaunchPhase.checking, LaunchPhase.waitingForServer]);
     },
   );
 

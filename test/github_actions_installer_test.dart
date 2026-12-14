@@ -105,8 +105,14 @@ void main() {
       ]) {
         expect(code, contains(step), reason: step);
       }
+      final uploadStart = code.indexOf('Upload the TEST BUILD installer');
+      // up to the end of this job: later jobs (e.g. the clean C++ runtime test) are checked on their own
+      final nextJob = RegExp(
+        r'\n  [a-z][a-z0-9-]*:\n',
+      ).firstMatch(code.substring(uploadStart));
       final upload = code.substring(
-        code.indexOf('Upload the TEST BUILD installer'),
+        uploadStart,
+        nextJob == null ? code.length : uploadStart + nextJob.start,
       );
       for (final f in [
         'ClixSell_Setup.exe',

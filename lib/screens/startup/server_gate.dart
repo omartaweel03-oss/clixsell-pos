@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
@@ -10,19 +12,29 @@ import '../../theme/app_theme.dart';
 /// Desktop app start (P-A1): gets a working store server, then shows the normal ClixSell app.
 ///
 /// The cashier only clicks the ClixSell POS icon. This screen shows what is happening ("Connecting…",
-/// "Starting the store server…") and, when there is no server, a plain explanation and "Try again".
-/// Once the server answers, [builder] builds the unchanged app for its address.
+/// "Starting ClixSell…") and waits by itself while Windows or the store's main computer starts the
+/// server (bounded; real Windows test 2026-12-14). Only when no server answered within that time does it
+/// show a plain explanation and "Try again" — and it keeps checking quietly for a while, continuing by
+/// itself when the server answers. Once the server answers, [builder] builds the unchanged app for its
+/// address. It never signs anyone in: it only asks GET /health.
 class ServerGate extends StatefulWidget {
   const ServerGate({
     super.key,
     required this.startup,
     required this.builder,
     this.locale,
+    this.recheckInterval = const Duration(seconds: 10),
+    this.maxRechecks = 30,
   });
 
   final DesktopStartup startup;
   final Widget Function(DesktopConfig config) builder;
   final Locale? locale;
+
+  /// After a failure: how often the screen checks again by itself, and how often at most (bounded:
+  /// 30 × 10 s = 5 minutes; then only "Try again").
+  final Duration recheckInterval;
+  final int maxRechecks;
 
   @override
   State<ServerGate> createState() => _ServerGateState();
@@ -33,6 +45,13 @@ class _ServerGateState extends State<ServerGate> {
   LaunchResult? _result;
   bool _ready = false;
   Widget? _app;
+  Duration _waited = Duration.zero;
+  Timer? _recheck;
+  int _rechecksLeft = 0;
+  bool _rechecking = false;
+
+  /// Waiting this long makes the screen explain that a first start can take a few minutes.
+  static const _slowAfter = Duration(seconds: 20);
 
   @override
   void initState() {
@@ -40,14 +59,27 @@ class _ServerGateState extends State<ServerGate> {
     if (widget.startup.error == null) _connect();
   }
 
+  @override
+  void dispose() {
+    _recheck?.cancel();
+    super.dispose();
+  }
+
   Future<void> _connect() async {
+    _stopRechecks();
     setState(() {
       _phase = LaunchPhase.checking;
       _result = null;
+      _waited = Duration.zero;
     });
     final result = await widget.startup.launcher!.connect(
       onPhase: (phase) {
         if (mounted) setState(() => _phase = phase);
+      },
+      onWaiting: (waited) {
+        if (mounted && waited.inSeconds != _waited.inSeconds) {
+          setState(() => _waited = waited);
+        }
       },
     );
     if (!mounted) return;
@@ -56,6 +88,58 @@ class _ServerGateState extends State<ServerGate> {
       _result = result;
       _ready = result.connected;
     });
+    if (!result.connected && _serverMayStillCome(result)) _startRechecks();
+  }
+
+  /// A server that did not answer YET (not a broken installation): worth checking again by itself.
+  static bool _serverMayStillCome(LaunchResult r) =>
+      r.outcome == LaunchOutcome.unreachable ||
+      r.reason == StartFailure.timeout;
+
+  void _startRechecks() {
+    _rechecksLeft = widget.maxRechecks;
+    if (_rechecksLeft <= 0) return;
+    _recheck = Timer.periodic(widget.recheckInterval, (_) => _recheckOnce());
+  }
+
+  void _stopRechecks() {
+    _recheck?.cancel();
+    _recheck = null;
+    _rechecksLeft = 0;
+  }
+
+  Future<void> _recheckOnce() async {
+    if (_rechecking || _ready) return;
+    _rechecking = true;
+    final up = await widget.startup.launcher!.probe();
+    _rechecking = false;
+    if (!mounted || _recheck == null) return;
+    if (up) {
+      _stopRechecks();
+      setState(() {
+        _result = const LaunchResult(LaunchOutcome.alreadyRunning);
+        _ready = true;
+      });
+    } else if (--_rechecksLeft <= 0) {
+      _stopRechecks();
+      setState(() {}); // the "keeps checking" note goes away; "Try again" stays
+    }
+  }
+
+  String _phaseText(StartupStrings s) => switch (_phase!) {
+    LaunchPhase.checking => s.checking,
+    LaunchPhase.starting => s.starting,
+    LaunchPhase.waitingForServer => s.startingClixSell,
+    LaunchPhase.waitingForMainComputer => s.connectingMainComputer,
+  };
+
+  String? _slowText(StartupStrings s) {
+    if (_waited < _slowAfter) return null;
+    return switch (_phase) {
+      LaunchPhase.waitingForServer => s.stillStarting,
+      LaunchPhase.waitingForMainComputer => s.stillConnectingMainComputer,
+      _ => null,
+    };
   }
 
   @override
@@ -98,11 +182,23 @@ class _ServerGateState extends State<ServerGate> {
         ),
         const SizedBox(height: AppSpacing.lg),
         Text(
-          _phase == LaunchPhase.starting ? s.starting : s.checking,
+          _phaseText(s),
           key: const Key('serverGateMessage'),
           textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 16, color: AppColors.textSecondary),
         ),
+        if (_slowText(s) case final slow?) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            slow,
+            key: const Key('serverGateSlow'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 13,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ],
       ];
     } else {
       final result = _result!;
@@ -110,19 +206,22 @@ class _ServerGateState extends State<ServerGate> {
       final file = config.source == null
           ? null
           : (s.settingsFile, config.source!);
+      final waited = result.waited == null
+          ? null
+          : (s.waitedFor, s.seconds(result.waited!.inSeconds));
       body = switch (result.outcome) {
         LaunchOutcome.unreachable when config.mode == DesktopMode.cashier =>
           _problem(
             s,
             s.cashierUnreachableTitle,
             s.cashierUnreachableBody,
-            details: [address, ?file],
+            details: [address, ?waited, ?file],
           ),
         LaunchOutcome.unreachable => _problem(
           s,
           s.serverNotRunningTitle,
           s.serverNotRunningBody,
-          details: [address, ?file],
+          details: [address, ?waited, ?file],
         ),
         _ when result.reason == StartFailure.timeout => _problem(
           s,
@@ -260,6 +359,15 @@ class _ServerGateState extends State<ServerGate> {
         icon: const Icon(Icons.refresh_rounded),
         label: Text(s.retry),
       ),
+      if (_recheck != null) ...[
+        const SizedBox(height: AppSpacing.sm),
+        Text(
+          s.keepsChecking,
+          key: const Key('serverGateAutoRecheck'),
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+        ),
+      ],
     ],
   ];
 }

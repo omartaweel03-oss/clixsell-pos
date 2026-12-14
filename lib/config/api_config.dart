@@ -13,4 +13,9 @@ class ApiConfig {
 
   /// How long to wait for the server before giving up.
   static const Duration timeout = Duration(seconds: 15);
+
+  /// Sign-in only: the first sign-in after the server started can be slow on a small computer (cold
+  /// start, password hashing). It is sent ONCE; a slow answer must not turn into a "connection error"
+  /// (real Windows test 2026-12-14).
+  static const Duration loginTimeout = Duration(seconds: 60);
 }

@@ -84,12 +84,14 @@ class ApiHttp {
   Future<dynamic> get(String path) =>
       _send(() => client.get(_uri(path), headers: _headers));
 
-  Future<dynamic> post(String path, [Object? body]) => _send(
+  /// [timeout] replaces [ApiConfig.timeout] for this one request (sign-in: see [ApiConfig.loginTimeout]).
+  Future<dynamic> post(String path, [Object? body, Duration? timeout]) => _send(
     () => client.post(
       _uri(path),
       headers: _headers,
       body: body == null ? null : jsonEncode(body),
     ),
+    timeout,
   );
 
   Future<dynamic> put(String path, Object? body) => _send(
@@ -116,18 +118,24 @@ class ApiHttp {
 
   /// Runs a request and returns the decoded JSON body (null when empty).
   /// Network failures and error responses become [ApiException].
-  Future<dynamic> _send(Future<http.Response> Function() request) async {
-    final response = await _raw(request);
+  Future<dynamic> _send(
+    Future<http.Response> Function() request, [
+    Duration? timeout,
+  ]) async {
+    final response = await _raw(request, timeout);
     if (response.bodyBytes.isEmpty) return null;
     return jsonDecode(utf8.decode(response.bodyBytes));
   }
 
   /// Runs a request; returns the successful response, or throws [ApiException].
-  Future<http.Response> _raw(Future<http.Response> Function() request) async {
+  Future<http.Response> _raw(
+    Future<http.Response> Function() request, [
+    Duration? timeout,
+  ]) async {
     final sentWithToken = token != null;
     final http.Response response;
     try {
-      response = await request().timeout(ApiConfig.timeout);
+      response = await request().timeout(timeout ?? ApiConfig.timeout);
     } on TimeoutException {
       throw const ApiException.network('The server did not respond in time');
     } catch (e) {

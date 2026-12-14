@@ -17,6 +17,27 @@ class StartupStrings {
     'Starting the store server… This can take up to a minute.',
     'جارٍ تشغيل خادم المتجر… قد يستغرق ذلك حتى دقيقة.',
   );
+  String get startingClixSell =>
+      _t('Starting ClixSell…', 'جارٍ تشغيل ClixSell…');
+  String get stillStarting => _t(
+    'Windows is still starting the ClixSell server. The first start after the computer is switched on '
+        'can take a few minutes. ClixSell continues by itself.',
+    'ما زال Windows يشغّل خادم ClixSell. قد يستغرق أول تشغيل بعد تشغيل الجهاز بضع دقائق. سيتابع ClixSell تلقائياً.',
+  );
+  String get connectingMainComputer => _t(
+    'Connecting to the store\'s main computer…',
+    'جارٍ الاتصال بجهاز المتجر الرئيسي…',
+  );
+  String get stillConnectingMainComputer => _t(
+    'Still waiting for the store\'s main computer. ClixSell continues by itself when it answers.',
+    'ما زلنا ننتظر جهاز المتجر الرئيسي. سيتابع ClixSell تلقائياً عندما يستجيب.',
+  );
+  String get keepsChecking => _t(
+    'ClixSell keeps checking and continues by itself as soon as the server answers.',
+    'يواصل ClixSell التحقق تلقائياً ويتابع بنفسه فور استجابة الخادم.',
+  );
+  String get waitedFor => _t('Waited', 'مدة الانتظار');
+  String seconds(int n) => _t('$n seconds', '$n ثانية');
   String get retry => _t('Try again', 'إعادة المحاولة');
   String get address => _t('Server address', 'عنوان الخادم');
   String get settingsFile => _t('Settings file', 'ملف الإعدادات');
@@ -49,8 +70,10 @@ class StartupStrings {
     'خادم ClixSell لا يعمل على هذا الجهاز',
   );
   String get serverNotRunningBody => _t(
-    'Start the ClixSell server on this computer (or ask the store administrator), then try again.',
-    'شغّل خادم ClixSell على هذا الجهاز (أو اطلب ذلك من مسؤول المتجر)، ثم أعد المحاولة.',
+    'ClixSell waited for its server on this computer, but it did not answer. Restart the computer; if '
+        'that does not help, ask the store administrator to check the "ClixSell Store Server" service.',
+    'انتظر ClixSell خادمه على هذا الجهاز لكنه لم يستجب. أعد تشغيل الجهاز؛ وإن لم يُفِد ذلك فاطلب من مسؤول المتجر '
+        'فحص خدمة "ClixSell Store Server".',
   );
 
   String get javaMissing => _t(

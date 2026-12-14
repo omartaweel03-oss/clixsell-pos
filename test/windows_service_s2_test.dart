@@ -65,11 +65,13 @@ void main() {
   }
 
   test(
-    'starts with Windows (delayed) as ClixSellServer under a virtual account, never LocalSystem, no password',
+    'starts with Windows (at once, not delayed) as ClixSellServer under a virtual account, never LocalSystem, no password',
     () {
       expect(el(body, 'id'), 'ClixSellServer');
       expect(el(body, 'startmode'), 'Automatic');
-      expect(el(body, 'delayedAutoStart'), 'true');
+      // real Windows test 2026-12-14: with the delayed start the app found no server for ~2 minutes after
+      // logon. WinSW 2.12 treats the element's presence as "delayed", so it must be absent.
+      expect(body, isNot(contains('<delayedAutoStart')));
       expect(el(body, 'domain'), 'NT SERVICE');
       expect(el(body, 'user'), 'ClixSellServer');
       expect(body, isNot(contains('<password')));

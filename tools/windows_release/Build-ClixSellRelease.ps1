@@ -335,6 +335,17 @@ try {
   Copy-Item -LiteralPath $updaterJar -Destination (Join-Path $staging 'updater\clixsell-updater.jar')
   Add-Check 'App and templates copied' "$(@(Get-ChildItem (Join-Path $staging 'app') -Recurse -File).Count) app files"
 
+  # Microsoft C++ runtime next to ClixSellPOS.exe (real Windows test 2026-12-14: a clean Windows 11 has no
+  # MSVCP140.dll / VCRUNTIME140_1.dll). Official redistributable files of THIS build's Visual Studio, each
+  # checked for a valid Microsoft signature; exactly the DLLs the app and its plugins import.
+  $vcRuntime = Copy-VcRuntimeToApp (Join-Path $staging 'app')
+  Add-Check 'Microsoft C++ runtime (app-local, Microsoft-signed)' "$(@($vcRuntime.Files | ForEach-Object { "$(Split-Path $_.file -Leaf) $($_.version)" }) -join ', ') from VC\Redist\MSVC\$($vcRuntime.Redist.Version) ($($vcRuntime.Redist.VisualStudio))"
+  $nativeReport = New-Object Collections.Generic.List[string]
+  $nativeProblems = Test-NativeDependencies $staging $nativeReport
+  $nativeReport | ForEach-Object { Write-Host "      $_" }
+  if ($nativeProblems.Count) { Stop-Build "A program in the release needs a DLL that a clean Windows does not have:`n  $($nativeProblems -join "`n  ")" }
+  Add-Check 'Native dependencies (clean Windows 10/11)' "$($nativeReport.Count) programs: every DLL shipped or part of Windows"
+
   # service files: taken from the SAME commit (worktree), WinSW verified against the pinned lock
   $svcSrc = Join-Path $src 'tools\windows_service'
   if (-not (Test-Path (Join-Path $svcSrc 'winsw.lock.json'))) { Stop-Build "Commit $short has no tools/windows_service (made before P-A2.2 S2): build a newer commit." }
@@ -385,6 +396,9 @@ try {
     'third-party notices: app\data\flutter_assets\NOTICES.Z.',
     'Fonts: Roboto and Noto Sans Arabic, SIL Open Font License 1.1 (assets/fonts/*/OFL.txt in the source).',
     'Material Icons: Apache License 2.0.',
+    "Microsoft Visual C++ runtime (app\$((@($vcRuntime.Files | ForEach-Object { Split-Path $_.file -Leaf })) -join ', app\')): version $(@($vcRuntime.Files)[0].version),",
+    "Microsoft Visual C++ Redistributable files (Visual Studio, VC\Redist\MSVC\$($vcRuntime.Redist.Version)), redistributed",
+    'unmodified as permitted by the Visual Studio licence terms (Distributable Code). (C) Microsoft Corporation.',
     "Windows service wrapper (service\ClixSellServer.exe): $($lock.product) $($lock.version), MIT License - full text in",
     'service\WinSW-LICENSE.txt. Unsigned upstream binary, pinned by SHA-256 in service\winsw.lock.json.',
     '',
@@ -401,6 +415,7 @@ try {
     runtime = [ordered]@{ implementor = $runtimeImplementor; version = $runtimeJavaVersion; mode = $runtimeMode; reason = $runtimeReason; modules = @($runtimeModules) }
     backendJar = [ordered]@{ file = 'server/clixsell-backend.jar'; sha256 = (Get-Sha256 (Join-Path $staging 'server\clixsell-backend.jar')); tests = $backendTests }
     app = [ordered]@{ file = 'app/ClixSellPOS.exe'; sha256 = (Get-Sha256 (Join-Path $staging 'app\ClixSellPOS.exe')) }
+    vcRuntime = [ordered]@{ deployment = 'app-local'; redistVersion = $vcRuntime.Redist.Version; visualStudio = $vcRuntime.Redist.VisualStudio; files = @($vcRuntime.Files) }
     layoutVersion = 3
     updater = [ordered]@{ file = 'updater/clixsell-updater.jar'; sha256 = (Get-Sha256 (Join-Path $staging 'updater\clixsell-updater.jar')); tests = $updaterTests
       service = 'ClixSellUpdater'; account = 'NT SERVICE\ClixSellUpdater'; template = 'service/ClixSellUpdater.xml.template' }
@@ -428,7 +443,7 @@ try {
   $report = @(
     'ClixSell POS - build verification (written by Build-ClixSellRelease.ps1)',
     "staging: $name", "commit:  $commit", "started: $($started.ToString('yyyy-MM-dd HH:mm:ss'))", ''
-  ) + $checks + @('', 'Not checked by this script (manual, see the build guide): the app window, login in the app,',
+  ) + $checks + @('', 'Native dependencies of every program (imports; delay-loaded separately):') + @($nativeReport | ForEach-Object { "  $_" }) + @('', 'Not checked by this script (manual, see the build guide): the app window, login in the app,',
     'Arabic/English UI, sales, printing. SHA256SUMS covers every file except itself.')
   Write-Utf8NoBom (Join-Path $staging 'BUILD-VERIFICATION.txt') (($report -join "`r`n") + "`r`n")
 

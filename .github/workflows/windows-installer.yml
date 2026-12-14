@@ -11,6 +11,7 @@ on:
       - feature/auto-update-installer     # updater in ClixSell_Setup.exe + Windows end-to-end update tests
       - feature/graduation-stability-fixes   # graduation stabilization (update recovery, setup safety); builds and tests only
       - feature/graduation-desktop-final     # final graduation desktop integration (stability + verification + BUG-1/BUG-2); builds and tests only
+      - feature/graduation-windows-real-fixes  # fixes from the real Windows 11 test (C++ runtime, start-up readiness); builds and tests only
   workflow_dispatch: {}                   # manual runs (the button appears once this file is on the default branch)
 
 permissions:
@@ -129,7 +130,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows_release\Build-ClixSellRelease.ps1 -Revision $env:GITHUB_SHA -OutputRoot C:\ClixSell\release
           if ($LASTEXITCODE -ne 0) { throw "release build failed ($LASTEXITCODE)" }
 
-      - name: Verify the release (layout 3 with the updater, every SHA-256, expected commit)
+      - name: Verify the release (layout 3 with the updater, every SHA-256, expected commit, native DLLs for a clean Windows)
         shell: pwsh
         run: |
           $rel = @(Get-ChildItem C:\ClixSell\release -Directory -Filter 'ClixSell-Release-*')
@@ -143,6 +144,9 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows_service_s1\Test-S1ScriptHelpers.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Test-S1ScriptHelpers.ps1 failed' }
+          # native DLL dependencies (Microsoft C++ runtime shipped with the app; real Windows test 2026-12-14)
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows_release\Test-NativeDependencies.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Test-NativeDependencies.ps1 failed' }
 
       - name: Production service definition checks on real Windows (preview only, nothing installed)
         shell: pwsh
@@ -355,3 +359,39 @@ jobs:
             ${{ runner.temp }}\e2e\E2E-*.txt
             ${{ runner.temp }}\e2e\setup-*.log
             ${{ runner.temp }}\e2e\logs\*.log
+
+  clean-runtime:
+    # The app must START on a Windows WITHOUT the Microsoft C++ runtime (real Windows 11 test 2026-12-14: MSVCP140.dll /
+    # VCRUNTIME140_1.dll missing). The runner HAS the runtime (Visual Studio), so the test takes it away from the loader
+    # (System32 copies renamed, clean PATH), proves that with a negative control, installs the TEST BUILD and starts it.
+    name: App start without the system C++ runtime (disposable runner)
+    needs: windows-installer
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (test script only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+
+      - name: Download the TEST BUILD installer of this commit
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell_Setup-TEST-BUILD-${{ github.sha }}
+          path: ${{ runner.temp }}\setup
+
+      - name: Install and start the app without the system C++ runtime
+        shell: pwsh
+        run: |
+          $setup = @(Get-ChildItem "$env:RUNNER_TEMP\setup" -Recurse -Filter 'ClixSell_Setup.exe')[0].FullName
+          pwsh -NoProfile -File tools\windows_clean_runtime\Test-CleanRuntimeLaunch.ps1 -Installer $setup -WorkDir "$env:RUNNER_TEMP\clean"
+          if ($LASTEXITCODE -ne 0) { throw 'the app does not start without the system C++ runtime' }
+
+      - name: Upload the clean-runtime report and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: ClixSell-CleanRuntime-${{ github.sha }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\clean\E2E-*.txt
+            ${{ runner.temp }}\clean\setup-*.log

@@ -25,6 +25,10 @@ void main() {
     'Test-ClixSellServiceInputs', // same (checked below)
     'Test-ClixSellServiceXml', // same (checked below)
     'Test-ClixSellUpdaterXml', // same (checked below)
+    'New-Object Collections.Generic.Queue', // typed queue
+    'Test-NativeDependencies', // returns its List with the unary comma (checked below)
+    'Get-NeededVcRuntimeDlls', // returns its array with the unary comma (checked below)
+    'Test-VcRuntimeSignatures', // same (checked below)
   ];
 
   test('there are PowerShell scripts to check', () {
@@ -156,6 +160,31 @@ void main() {
         isFalse,
         reason: '$fn returns a bare list',
       );
+    }
+    final native = File(
+      'tools/windows_release/NativeDependencies.ps1',
+    ).readAsStringSync();
+    for (final fn in [
+      'Test-NativeDependencies',
+      'Get-NeededVcRuntimeDlls',
+      'Test-VcRuntimeSignatures',
+    ]) {
+      final body = RegExp(
+        'function $fn[\\s\\S]*?\\n\\}',
+      ).firstMatch(native)!.group(0)!;
+      expect(
+        RegExp(r'^\s*(return\s+)?, \$\w+\s*$', multiLine: true).hasMatch(body),
+        isTrue,
+        reason: '$fn must return its list with the unary comma',
+      );
+      // every early return keeps the list a list too
+      for (final r in RegExp(r'\breturn\b(.*)').allMatches(body)) {
+        expect(
+          r.group(1)!.trimLeft(),
+          startsWith(','),
+          reason: '$fn: ${r.group(0)}',
+        );
+      }
     }
   });
 

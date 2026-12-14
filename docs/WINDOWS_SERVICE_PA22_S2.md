@@ -21,7 +21,7 @@ database or migration change.
 | Setting | Value | Why |
 |---|---|---|
 | Name | `ClixSellServer` ("ClixSell Store Server") | fixed name for installer and updater |
-| Start | Automatic, delayed | starts with Windows after the network; no user logon needed |
+| Start | Automatic (not delayed; changed after the real Windows 11 test, see docs/WINDOWS_REAL_TEST_FIXES.md) | starts with Windows at once; no user logon needed; the app waits for it on its start screen |
 | Account | `NT SERVICE\ClixSellServer` (virtual account) | least privilege, no password; **never LocalSystem** (a definition without it is refused, because WinSW would fall back to LocalSystem) |
 | Program | `<AppDir>\current\runtime\bin\java.exe -jar <AppDir>\current\server\clixsell-backend.jar` | bundled Java; `current` = the active version (updates switch it) |
 | Console | `java.exe` + `hidewindow` | WinSW stops with Ctrl+C through the console → Spring Boot graceful shutdown; `javaw.exe` would be killed |

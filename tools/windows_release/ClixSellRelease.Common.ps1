@@ -2,6 +2,8 @@
 # Written for Windows PowerShell 5.1 (the default on Windows 10/11) and PowerShell 7.
 
 Set-StrictMode -Version 2.0
+# native DLL dependencies (Microsoft C++ runtime shipped next to the app; real Windows test 2026-12-14)
+. (Join-Path $PSScriptRoot 'NativeDependencies.ps1')
 
 function Write-Step([string]$Text) { Write-Host "`n== $Text" -ForegroundColor Cyan }
 function Write-Ok([string]$Text) { Write-Host "   OK  $Text" -ForegroundColor Green }
@@ -162,5 +164,8 @@ function Test-ReleaseFolder([string]$Root) {
     }
     foreach ($rel in $listed.Keys) { $problems.Add("listed in SHA256SUMS but missing: $rel") }
   }
+  # every program must start on a CLEAN Windows: each DLL it needs is shipped or part of Windows itself
+  foreach ($n in (Test-NativeDependencies $Root)) { $problems.Add("native dependency: $n") }
+  foreach ($n in (Test-VcRuntimeSignatures $Root)) { $problems.Add($n) }
   , $problems
 }

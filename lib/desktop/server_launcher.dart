@@ -17,17 +17,31 @@ typedef ServerProcessStarter =
     });
 
 /// What the app is doing while it gets a server, shown on the start screen.
-enum LaunchPhase { checking, starting }
+enum LaunchPhase {
+  /// The first health check.
+  checking,
+
+  /// This app started the local server and waits for it.
+  starting,
+
+  /// Store's main computer: Windows starts the store server (service ClixSellServer); the app waits for it.
+  waitingForServer,
+
+  /// Cashier computer: waiting for the store's main computer to answer.
+  waitingForMainComputer,
+}
 
 /// How getting a server ended.
 enum LaunchOutcome {
-  /// A server already answered (started by Windows, another cashier's computer, or earlier).
+  /// A server answered (started by Windows, another cashier's computer, or earlier) — at once or
+  /// after the app waited for it ([LaunchResult.waited]).
   alreadyRunning,
 
   /// This app started the local server and it now answers.
   startedByApp,
 
-  /// No server answers and this computer may not start one (cashier computer, or no auto-start).
+  /// No server answered within the waiting time and this computer may not start one (cashier
+  /// computer, or the store server is a Windows service).
   unreachable,
 
   /// The app tried to start the local server and it did not come up (see [LaunchResult.reason]).
@@ -44,7 +58,13 @@ enum StartFailure {
 }
 
 class LaunchResult {
-  const LaunchResult(this.outcome, {this.reason, this.detail, this.processId});
+  const LaunchResult(
+    this.outcome, {
+    this.reason,
+    this.detail,
+    this.processId,
+    this.waited,
+  });
 
   final LaunchOutcome outcome;
   final StartFailure? reason;
@@ -54,6 +74,9 @@ class LaunchResult {
 
   /// The server process started by the app (null when none was started or it is unknown).
   final int? processId;
+
+  /// How long the app waited for a server started by someone else (null: it did not wait).
+  final Duration? waited;
 
   bool get connected =>
       outcome == LaunchOutcome.alreadyRunning ||
@@ -66,7 +89,10 @@ class LaunchResult {
 ///    starts a second one (and the server's own database lock refuses a duplicate anyway).
 /// 2. Only on the store's main computer, and only when the configuration allows it, starts the
 ///    local server (bundled Java, no console window), then waits for it to answer.
-/// 3. Otherwise reports clearly what is wrong; the start screen offers "Try again".
+/// 3. When Windows (the store server service) or the store's main computer provides the server, waits
+///    for it with bounded health checks — the server may still be starting after Windows started
+///    (real Windows test 2026-12-14). Never starts a server there.
+/// 4. Otherwise reports clearly what is wrong; the start screen offers "Try again".
 ///
 /// It never deletes, creates or changes a database: the database path is passed to the server,
 /// whose existing guard decides whether the file may be used.
@@ -81,6 +107,8 @@ class ServerLauncher {
     this.startTimeout = const Duration(seconds: 120),
     this.pollInterval = const Duration(seconds: 1),
     this.restartGrace = const Duration(minutes: 10),
+    this.serviceStartTimeout = const Duration(minutes: 3),
+    this.mainComputerTimeout = const Duration(seconds: 45),
     Future<void> Function(Duration)? delay,
     DateTime Function()? now,
   }) : _delay = delay ?? ((d) => Future<void>.delayed(d)),
@@ -102,6 +130,14 @@ class ServerLauncher {
   /// After this app started the server, "Try again" within this time waits for THAT server again
   /// (it may still be checking or migrating a large database) instead of starting another one.
   final Duration restartGrace;
+
+  /// Store's main computer whose server is the Windows service: how long the app waits for it. Covers a
+  /// slow first start after Windows started (database checks) and installations made before the service
+  /// started with Windows at once (about two minutes of "delayed start").
+  final Duration serviceStartTimeout;
+
+  /// Cashier computer: how long the app waits for the store's main computer before it reports it.
+  final Duration mainComputerTimeout;
   final Future<void> Function(Duration) _delay;
   final DateTime Function() _now;
 
@@ -110,13 +146,14 @@ class ServerLauncher {
 
   Future<LaunchResult> connect({
     void Function(LaunchPhase phase)? onPhase,
+    void Function(Duration waited)? onWaiting,
   }) async {
     onPhase?.call(LaunchPhase.checking);
     if (await probe()) {
       return const LaunchResult(LaunchOutcome.alreadyRunning);
     }
     if (!config.canStartServer) {
-      return const LaunchResult(LaunchOutcome.unreachable);
+      return _waitForOthers(onPhase, onWaiting);
     }
     final server = config.server!;
     final pending = _startedAt;
@@ -166,6 +203,31 @@ class ServerLauncher {
     }
     _startedAt = _now();
     return _waitForServer(server, _startedAt!, pid);
+  }
+
+  /// The server is started by someone else: the Windows service on this computer (store server) or
+  /// the store's main computer (cashier). Health checks every [pollInterval], at most for
+  /// [serviceStartTimeout] / [mainComputerTimeout]; nothing is started, no request but GET /health.
+  Future<LaunchResult> _waitForOthers(
+    void Function(LaunchPhase phase)? onPhase,
+    void Function(Duration waited)? onWaiting,
+  ) async {
+    final local = config.mode == DesktopMode.storeServer;
+    onPhase?.call(
+      local ? LaunchPhase.waitingForServer : LaunchPhase.waitingForMainComputer,
+    );
+    final limit = local ? serviceStartTimeout : mainComputerTimeout;
+    final started = _now();
+    var waited = Duration.zero;
+    while (waited < limit) {
+      await _delay(pollInterval);
+      waited = _now().difference(started);
+      onWaiting?.call(waited);
+      if (await probe()) {
+        return LaunchResult(LaunchOutcome.alreadyRunning, waited: waited);
+      }
+    }
+    return LaunchResult(LaunchOutcome.unreachable, waited: waited);
   }
 
   Future<LaunchResult> _waitForServer(

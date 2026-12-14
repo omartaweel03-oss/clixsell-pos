@@ -21,7 +21,9 @@
   <description>ClixSell POS store server. Programs: {{APP_DIR}}. Store data: {{DATA_DIR}}.</description>
 
   <startmode>Automatic</startmode>
-  <delayedAutoStart>true</delayedAutoStart>
+  <!-- NO delayedAutoStart: the store server starts with Windows at once (it listens on 127.0.0.1 or 0.0.0.0 and
+       needs no network to start). With the delayed start an app opened right after logon found no server for about
+       two minutes (real Windows test 2026-12-14). In WinSW 2.12 the element's mere presence means "delayed". -->
 
   <!-- least privilege: a Windows virtual service account, never LocalSystem, no password -->
   <serviceaccount>

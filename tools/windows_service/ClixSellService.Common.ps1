@@ -62,7 +62,8 @@ function Test-ClixSellServiceXml([string]$Xml, [string]$AppDir, [string]$DataDir
   $text = { param($name) $n = $s.SelectSingleNode($name); if ($n) { $n.InnerText.Trim() } else { $null } }
   if ((& $text 'id') -ne $script:ServiceId) { $p.Add("id must be $($script:ServiceId)") }
   if ((& $text 'startmode') -ne 'Automatic') { $p.Add('startmode must be Automatic (store server starts with Windows)') }
-  if (-not $s.SelectSingleNode('delayedAutoStart')) { $p.Add('delayedAutoStart missing (start after the network is up)') }
+  # WinSW 2.12 treats the element's presence as "delayed": the store server must start with Windows at once
+  if ($s.SelectSingleNode('delayedAutoStart')) { $p.Add('delayedAutoStart is not allowed: the store server must start with Windows at once (the app waits for it after logon)') }
   $acct = $s.SelectSingleNode('serviceaccount')
   if (-not $acct) { $p.Add('serviceaccount missing: WinSW would install it as LocalSystem') }
   else {
