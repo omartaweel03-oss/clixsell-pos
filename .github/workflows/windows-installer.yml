@@ -10,6 +10,7 @@ on:
       - feature/auto-update               # auto-update development (builds and tests only)
       - feature/auto-update-installer     # updater in ClixSell_Setup.exe + Windows end-to-end update tests
       - feature/graduation-stability-fixes   # graduation stabilization (update recovery, setup safety); builds and tests only
+      - feature/graduation-desktop-final     # final graduation desktop integration (stability + verification + BUG-1/BUG-2); builds and tests only
   workflow_dispatch: {}                   # manual runs (the button appears once this file is on the default branch)
 
 permissions:
