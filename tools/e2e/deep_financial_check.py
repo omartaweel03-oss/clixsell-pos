@@ -26,6 +26,10 @@ suite), then verifies the DATABASE ROWS, not only the HTTP answers:
      passes integrity_check and has the same money totals as the database had at the backup.
   K  discount edge cases: a percent discount equal to the store maximum, and the retry (same clientRequestId) of a
      percent-discount checkout whose exact discount has more than 2 decimals -> must be accepted / return the same sale.
+  L  discount boundaries and retries: 0 %, just below / at / just above the maximum (also amounts that round to the
+     maximum), a 0.10 product, a 9,999,999.00 invoice, another store with 17 % tax and a 20 % maximum, ILS cash rounding
+     with the change, USD cash, returns of a discounted sale, the drawer view and the sync outbox after requests sent
+     3 times at once, and kill -9 in the middle of 30 percent-discount checkouts followed by a retry of every id.
 Only rows created by this check are verified (the demo data's own sales are left out). Refused answers are listed per
 section with the server's reason, so every FAIL can be classified.
 
@@ -457,12 +461,120 @@ try:
     chk('K', 'DB: still one sale for that request id', one("select count(*) from sales where client_request_id='deep-K-retry-1'"), 1)
     answers('K')
 
+    # ── L: discount boundaries, prices, tax rates, cash rounding, FX, returns, drawer and outbox with retries ─────────
+    print('--- L. discount boundaries and retries: 0 %, just above the maximum, small and large prices, another tax rate, '
+          'cash rounding, USD cash, returns, drawer, outbox, kill -9 with percent discounts')
+    sale_row = lambda sid: rows('select subtotal, discount, tax_rate, tax, total, rounding_minor from sales where sale_id=?', sid)[0]
+    outbox_n = lambda: one('select count(*) from sync_outbox')
+    before = (one('select count(*) from sales'), outbox_n())
+    for v, typ in ((10.001, 'PERCENT'), (10.0000001, 'PERCENT'), (10.01, 'PERCENT'), (1.24, 'AMOUNT'), (1.2341, 'AMOUNT'), (-1, 'PERCENT')):
+        s, b = req('/sales', C1, 'POST', {'items': [{'productId': kp, 'quantity': 1}], 'paymentMethod': 'CARD', 'discountType': typ, 'discountValue': v,
+                                          'clientRequestId': f'deep-L-above-{typ}-{v}'.replace('.', '_')})
+        chk('L', f'{typ} {v} on 12.34 (above the 1.234 maximum, or negative) refused 400', s, 400)
+    chk('L', 'DB: the refused checkouts wrote no sale and no outbox event', (one('select count(*) from sales'), outbox_n()), before)
+    s, b = req('/sales', C1, 'POST', {'items': [{'productId': kp, 'quantity': 1}], 'paymentMethod': 'CARD', 'discountType': 'PERCENT', 'discountValue': 9.999})
+    chk('L', 'PERCENT 9.999 (just below the maximum) accepted, discount 1.23', (s, (b or {}).get('discount')), (201, 1.23))
+    s, b = req('/sales', C1, 'POST', {'items': [{'productId': kp, 'quantity': 1}], 'paymentMethod': 'CARD', 'discountType': 'PERCENT', 'discountValue': 0})
+    chk('L', 'PERCENT 0: discount 0, total 12.34 + 16 % (14.31)', (s, sale_row(b['saleId'])[1], sale_row(b['saleId'])[4]) if s == 201 else s, (201, 0.0, 14.31))
+    # small and large prices
+    small = req('/products', SA, 'POST', {'name': 'Deep small 0.10', 'barcode': '7295066666664', 'category': 'groceries', 'sellingPrice': 0.10,
+                                          'costPrice': 0.05, 'quantity': 100, 'minStock': 1, 'supplierName': 'Deep Supplier'})[1]['productId']
+    big = req('/products', SA, 'POST', {'name': 'Deep large 99999.99', 'barcode': '7295055555555', 'category': 'groceries', 'sellingPrice': 99999.99,
+                                        'costPrice': 50000, 'quantity': 1000, 'minStock': 1, 'supplierName': 'Deep Supplier'})[1]['productId']
+    initial[small], initial[big] = 100, 1000
+    s, b = req('/sales', C1, 'POST', {'items': [{'productId': small, 'quantity': 1}], 'paymentMethod': 'CARD', 'discountType': 'PERCENT', 'discountValue': 10})
+    chk('L', 'small price 0.10, PERCENT 10: discount 0.01, tax 0.01, total 0.10', sale_row(b['saleId'])[:5] if s == 201 else s, (0.1, 0.01, 16.0, 0.01, 0.1))
+    s, _ = req('/sales', C1, 'POST', {'items': [{'productId': small, 'quantity': 1}], 'paymentMethod': 'CARD', 'discountType': 'AMOUNT', 'discountValue': 0.02})
+    chk('L', 'small price 0.10, AMOUNT 0.02 (above 0.01) refused', s, 400)
+    bigb = {'items': [{'productId': big, 'quantity': 100}], 'paymentMethod': 'CARD', 'discountType': 'PERCENT', 'discountValue': 10, 'clientRequestId': 'deep-L-big-1'}
+    s, b = req('/sales', C1, 'POST', bigb)
+    # 9,999,999.00 - 999,999.90 = 8,999,999.10; x 16 % = 1,439,999.856 -> 1,439,999.86; total 10,439,998.96
+    chk('L', 'large invoice 100 x 99,999.99 with 10 %: DB subtotal / discount / tax / total exact',
+        tuple(m(x) for x in (sale_row(b['saleId'])[0], sale_row(b['saleId'])[1], sale_row(b['saleId'])[3], sale_row(b['saleId'])[4])) if s == 201 else s,
+        (m('9999999.00'), m('999999.90'), m('1439999.86'), m('10439998.96')))
+    chk('L', 'large invoice: payment = total in agorot', minor(one('select amount from payments where sale_id=?', b['saleId'])) if s == 201 else s, 1043999896)
+    chk('L', 'large invoice retry: 200, the same sale', req('/sales', C1, 'POST', bigb)[0], 200)
+    # another tax rate and maximum (Neshan store: 17 % tax, 20 % maximum)
+    chk('L', 'Neshan settings: tax 17 %, maximum discount 20 %', req('/store/settings', NA, 'PUT', {'taxRate': 17, 'maxDiscountPercent': 20})[0], 200)
+    np2 = req('/products', NA, 'POST', {'name': 'Neshan edge 12.34', 'barcode': '7295044444446', 'category': 'groceries', 'sellingPrice': 12.34,
+                                        'quantity': 100, 'minStock': 1, 'supplierName': 'Neshan Supplier'})[1]['productId']
+    initial[np2] = 100
+    nb = {'items': [{'productId': np2, 'quantity': 1}], 'paymentMethod': 'CARD', 'discountType': 'PERCENT', 'discountValue': 20, 'clientRequestId': 'deep-L-tax17-1'}
+    s, b = req('/sales', NC, 'POST', nb)
+    chk('L', 'tax 17 %, PERCENT 20 (= maximum) on 12.34: discount 2.47, tax 1.68, total 11.55', sale_row(b['saleId'])[1:5] if s == 201 else s, (2.47, 17.0, 1.68, 11.55))
+    chk('L', 'tax 17 % retry: 200, the same sale', (lambda r: (r[0], r[1].get('saleId') == b['saleId']))(req('/sales', NC, 'POST', nb)), (200, True))
+    chk('L', 'tax 17 %, PERCENT 20.001 refused', req('/sales', NC, 'POST', {**nb, 'discountValue': 20.001, 'clientRequestId': 'deep-L-tax17-2'})[0], 400)
+    # cash rounding + drawer + percent retries sent 3 times at once, on a fresh shift with USD
+    d = req('/drawers', SA, 'POST', {'name': 'Deep Till L'})[1]
+    s, sh = req('/shifts', C1, 'POST', {'drawerId': d['drawerId'], 'openingCash': 1000})
+    chk('L', 'new shift for cashier 1 (opening 1000.00)', s in (200, 201), True)
+    req(f'/shifts/{sh["shiftId"]}/currencies', C1, 'POST', {'currency': 'USD', 'openingAmount': '0'})
+    cb = {'items': [{'productId': kp, 'quantity': 1}], 'paymentMethod': 'CASH', 'cashReceived': 20, 'discountType': 'PERCENT', 'discountValue': 2,
+          'clientRequestId': 'deep-L-cash-1'}
+    ob = outbox_n()
+    with ThreadPoolExecutor(3) as ex:
+        cr = list(ex.map(lambda _: req('/sales', C1, 'POST', cb), range(3)))
+    chk('L', 'cash 2 % checkout sent 3 times at once: one 201 + two 200, one sale id', (sorted(s for s, _ in cr), len({(x or {}).get('saleId') for _, x in cr})), ([200, 200, 201], 1))
+    csid = one("select sale_id from sales where client_request_id='deep-L-cash-1'")
+    # 12.34 - 0.25 = 12.09; tax 1.9344 -> 1.93; total 14.02; cash rounding to 0.10 -> 14.00 (-2); change 6.00
+    chk('L', 'cash sale: discount 0.25, total 14.02, rounding -0.02', sale_row(csid)[1:], (0.25, 16.0, 1.93, 14.02, -2))
+    # the amount handed over is not stored (SaleService.replayedChange, Milestone B): the payment is the amount due
+    chk('L', 'cash sale: one payment of 14.00 (amount due after rounding; the 20.00 handed over is not stored by design)',
+        rows('select cast(round(amount*100) as integer), tendered_minor, change_minor from payments where sale_id=?', csid), [(1400, None, None)])
+    chk('L', 'every answer shows change 6.00', sorted({(x or {}).get('changeDue') for _, x in cr}), [6.0])
+    chk('L', 'outbox: the 3 requests added exactly one SALE_COMPLETED event for the sale',
+        one("select count(*) from sync_outbox where entity_type='SALE' and entity_id=? and event_type='SALE_COMPLETED'", csid), 1)
+    ub = {'items': [{'productId': kp, 'quantity': 2}], 'paymentMethod': 'CASH', 'cashCurrency': 'USD', 'cashReceivedForeign': '10',
+          'appliedRateId': rate2['appliedRateId'], 'discountType': 'PERCENT', 'discountValue': 5, 'clientRequestId': 'deep-L-usd-1'}
+    with ThreadPoolExecutor(3) as ex:
+        ur = list(ex.map(lambda _: req('/sales', C1, 'POST', ub), range(3)))
+    chk('L', 'USD cash 5 % checkout (24.68 x 5 % = 1.234) sent 3 times at once: one 201 + two 200', sorted(s for s, _ in ur), [200, 200, 201])
+    usid = one("select sale_id from sales where client_request_id='deep-L-usd-1'")
+    chk('L', 'USD sale: one payment_fx row, rate 3.55, converted 35.50 ILS', rows('select ils_per_unit_ppm, converted_ils_minor from payment_fx where sale_id=?', usid), [(3550000, 3550)])
+    opening = one('select opening_cash_minor from cash_shifts where shift_id=?', sh['shiftId'])
+    fxchg = one('select coalesce(sum(change_ils_minor),0) from payment_fx where shift_id=?', sh['shiftId'])
+    exp = opening + 1400 - fxchg
+    chk('L', f'drawer: expected ILS = opening + one cash payment - USD change in ILS ({exp / 100:.2f}), retries counted once',
+        one("select expected_minor from v_shift_cash_expected where shift_id=? and currency='ILS'", sh['shiftId']), exp)
+    chk('L', 'drawer: expected USD = the 10 USD received once', one("select expected_minor from v_shift_cash_expected where shift_id=? and currency='USD'", sh['shiftId']), 1000)
+    # returns of a percent-discounted sale: partial, then the rest, the same key twice
+    rb = {'items': [{'productId': kp, 'quantity': 3}], 'paymentMethod': 'CARD', 'discountType': 'PERCENT', 'discountValue': 7.5, 'clientRequestId': 'deep-L-ret-1'}
+    s, b = req('/sales', C1, 'POST', rb)
+    rsid = b['saleId']; riid = one('select sale_item_id from sale_items where sale_id=?', rsid)
+    chk('L', '3 x 12.34 with 7.5 %: discount 2.78 (2.7765)', sale_row(rsid)[1], 2.78)
+    rk = str(uuid.uuid4())
+    r1 = req('/returns', C1, 'POST', {'saleId': rsid, 'saleItemId': riid, 'quantity': 1, 'reason': 'Damaged', 'requestKey': rk})
+    r1b = req('/returns', C1, 'POST', {'saleId': rsid, 'saleItemId': riid, 'quantity': 1, 'reason': 'Damaged', 'requestKey': rk})
+    chk('L', 'partial return 1 of 3, the same key again: one return', (r1[0], r1b[0] in (200, 201), one('select count(*) from returns where request_key=?', rk)), (201, True, 1))
+    chk('L', 'the rest (2) returned', req('/returns', C1, 'POST', {'saleId': rsid, 'saleItemId': riid, 'quantity': 2, 'reason': 'Damaged', 'requestKey': str(uuid.uuid4())})[0], 201)
+    chk('L', 'fully returned: refunds = what was paid', one('select sum(refund_minor) from returns where sale_id=?', rsid), minor(one('select amount from payments where sale_id=?', rsid)))
+    # kill -9 in the middle of 30 percent-discount checkouts (the BUG-1 situation), restart, retry every id
+    pb = lambda i: {'items': [{'productId': [kp, prods[6], prods[0]][i % 3], 'quantity': 1 + i % 3}], 'paymentMethod': ['CARD', 'WALLET'][i % 2],
+                    'discountType': 'PERCENT', 'discountValue': [2, 3.5, 7.5][i % 3], 'clientRequestId': f'deep-L-kill-{i}'}
+    t = threading.Thread(target=lambda: (time.sleep(0.2), kill9())); t.start()
+    with ThreadPoolExecutor(10) as ex:
+        first = list(ex.map(lambda i: req('/sales', C1, 'POST', pb(i), timeout=20)[0], range(30)))
+    t.join()
+    print(f'    before the kill: {first.count(201)} answered 201, {first.count(0)} lost connections', flush=True)
+    start()
+    C1 = login('shini.cashier', 'Cashier-Pass-1')
+    retry = [req('/sales', C1, 'POST', pb(i)) for i in range(30)]
+    chk('L', 'after kill -9: every percent-discount id retried -> 201 or 200, never 409',
+        sorted({s for s, _ in retry}) in ([200], [201], [200, 201]), True)
+    chk('L', 'answered-before-the-kill ids get 200 on retry', [i for i in range(30) if first[i] == 201 and retry[i][0] != 200], [])
+    chk('L', 'DB: exactly 30 sales for the 30 ids', one("select count(*) from sales where client_request_id like 'deep-L-kill-%'"), 30)
+    chk('L', 'PRAGMA integrity_check after the second kill -9', one('pragma integrity_check'), 'ok')
+    answers('L')
+
     # ── final ─────────────────────────────────────────────────────────────────────────────────────────────
     invariants('Z'); stock_check('Z', initial)
     lockerr = sum(1 for l in open(os.path.join(WORK, 'server.log'), errors='replace') if 'SQLITE_BUSY' in l or 'database is locked' in l)
     chk('Z', 'no SQLITE_BUSY / "database is locked" in the server log', lockerr, 0)
     chk('Z', 'outbox: one unbroken chain (prev_outbox_id = outbox_id - 1 for every event, V8)',
         one('select count(*) from sync_outbox where prev_outbox_id <> outbox_id - 1'), 0)
+    chk('Z', 'outbox: every completed sale of this check has exactly one SALE_COMPLETED event',
+        one("select count(*) from sales s where s.status='COMPLETED' and s.sale_id > ? and (select count(*) from sync_outbox o where o.entity_type='SALE' "
+            "and o.entity_id=s.sale_id and o.event_type='SALE_COMPLETED') <> 1", BASE_SALE), 0)
     print(f'\nDEEP FINANCIAL CHECK PASS {R["pass"]} FAIL {R["fail"]}  (sales {one("select count(*) from sales where status=\'COMPLETED\'")}, '
           f'returns {one("select count(*) from returns")}, outbox {one("select count(*) from sync_outbox")})')
     for f in FAILS: print('  FAILED:', f)
