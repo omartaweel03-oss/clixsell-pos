@@ -20,6 +20,21 @@ directly into their test database, so they must never touch real data.
 * `python3 tools/e2e/safety_selftest.py` proves the gate: every script stops on 6 unsafe setups and a
   stand-in "user database" is left byte for byte unchanged. It needs no backend.
 
+## Dates (Guardian and other month-based checks)
+* Expected dates come from `e2e_dates.py` / `e2e_dates.js`, never from fixed month names: history days are
+  always the 6 days before today, so the 1st of a month, January (previous month = December of last year) and
+  29 February behave like any other day. `python3 tools/e2e/e2e_dates_selftest.py` checks every day of
+  2026–2029 (no backend needed).
+* Simulated date (tests only): `CLIXSELL_E2E_FAKETIME="2027-01-01 08:30:00" CLIXSELL_E2E=1 tools/e2e/run.sh ...`
+  runs backend, scripts and browser on that date (needs libfaketime: `apt-get install faketime`; the browser
+  gets the same offset for `Date` only). Without the variable nothing changes.
+
+## Deep checks (own temporary backend, not part of run.sh)
+* `python3 tools/e2e/deep_financial_check.py <jar> [outdir]`: concurrent checkouts, duplicates, stock race,
+  returns, USD rates, shifts, isolation, kill -9 / restart, backup + restore; every total re-checked in SQL.
+* `python3 tools/e2e/perf_stress_check.py <jar> [products] [sales] [extra]`: large data, concurrent users,
+  avg / P95 / P99, error rate, SQLITE_BUSY, memory and CPU.
+
 ## Requirements
 Java 17+, Python 3, a Flutter web build, Node.js with Playwright (`npm i -g playwright` and its
 Chromium), Linux / macOS / Git Bash. The scripts call the API on `localhost:8080` and the web app on
