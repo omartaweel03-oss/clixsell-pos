@@ -8,6 +8,7 @@
 """
 import json, sqlite3, sys, urllib.request, datetime as dt
 from safety import require_disposable_db  # stops unless this is the disposable test database
+import e2e_dates as ED  # calendar helpers: the same scenario on any day (1st of a month, January, 29 February)
 from decimal import Decimal, ROUND_HALF_UP
 
 A = 'http://localhost:8080/api'
@@ -51,7 +52,8 @@ SYS = login('sysadmin', 'Admin12345')
 SHINI = one("select store_id from stores where name like 'Shini%'")
 NESHAN = one("select store_id from stores where name like 'Neshan%'")
 uid = lambda u: one('select user_id from users where username=?', u)
-now = dt.datetime.now(); today = now.date()
+now = dt.datetime.now(); today = now.date(); yesterday = today - dt.timedelta(days=1)
+print(f'  test clock: {now.isoformat(timespec="seconds")} (local time zone {dt.datetime.now().astimezone().tzname()})')
 
 # ── 0) roles and default state ───────────────────────────────────────────
 for path in ['/guardian/status', '/guardian/dashboard', '/guardian/alerts', '/guardian/activity']:
@@ -93,8 +95,8 @@ jam = product(SA, 'G Dusty Jam', '7290000000066', 'groceries', 9, 4.0, 30, 5)   
 oil = product(SA, 'G Olive Oil', '7290000000073', 'groceries', 20, 14.0, 25, 3)         # returns
 yogurt = product(SA, 'G Yogurt', '7290000000097', 'dairy', 5, 4.6, 40, 5)               # G2c (+ G4, T2)
 choc = product(SA, 'G Chocolate', '7290000000103', 'snacks', 20, 8.0, 40, 5)
-juicebox = product(SA, 'G Juice Box', '7290000000110', 'beverages', 3, None, 40, 5)     # G8b: Oct 30, 31, Nov 1
-jamjar = product(SA, 'G Jam Jar', '7290000000127', 'groceries', 3, None, 40, 5)         # G8b: Oct 29, 30, 31 (+ Nov 1)
+juicebox = product(SA, 'G Juice Box', '7290000000110', 'beverages', 3, None, 40, 5)     # G8b: last 2 days of last month + the 1st
+jamjar = product(SA, 'G Jam Jar', '7290000000127', 'groceries', 3, None, 40, 5)         # G8b: last 3 days of last month (+ the 1st)
 db.execute("update products set created_at=? where product_id=?", ((now - dt.timedelta(days=30)).replace(microsecond=0).isoformat(), water))
 db.execute("update products set created_at=? where product_id=?", ((now - dt.timedelta(days=40)).replace(microsecond=0).isoformat(), jam))
 
@@ -142,7 +144,9 @@ def insert_sale(store, cashier, day, hour, status, items, discount=0.0):
 
 
 lina_id, yousef_id = uid('shini.cashier'), uid('shini.cashier2')
-history_days = [today - dt.timedelta(days=d) for d in range(1, 7) if (today - dt.timedelta(days=d)).month == today.month]
+# Always the 6 days before today, also when they belong to last month (on the 1st all of them do): the
+# "yesterday" checks below read the month that contains yesterday, so no scenario is skipped on any date.
+history_days = ED.history_days(today)
 for d in history_days:
     for h in (9, 12, 17):
         insert_sale(SHINI, lina_id, d, h, 'COMPLETED', [(milk, 'G Milk 1L', 4, 5.0, 3.2)])
@@ -152,20 +156,21 @@ if history_days:
     insert_sale(SHINI, lina_id, d, 18, 'COMPLETED', [(milk, 'G Milk 1L', 12, 5.0, 3.2)], discount=6.0)  # 10%, no loss
     insert_sale(SHINI, lina_id, d, 19, 'COMPLETED', [(cheese, 'G Cheese 250g', 6, 10.0, 9.5)], discount=6.0)  # 54 < 57: loss
 
-# U1: a day earlier this month with 3 canceled invoices and NO sale → G7 on a zero-sales day.
+# U1: a day 8 days ago (this month or last month) with 3 canceled invoices and NO sale → G7 on a zero-sales day.
 zero_day = today - dt.timedelta(days=8)
-if zero_day.month == today.month:
-    for h in (10, 11, 12): insert_sale(SHINI, lina_id, zero_day, h, 'CANCELED', [(milk, 'G Milk 1L', 1, 5.0, None)])
+for h in (10, 11, 12): insert_sale(SHINI, lina_id, zero_day, h, 'CANCELED', [(milk, 'G Milk 1L', 1, 5.0, None)])
 
 # G8b across two months: returns at the end of last month and on the 1st of this month.
-first = today.replace(day=1); last_month_end = first - dt.timedelta(days=1)
+first = ED.month_start(today); last_month_end = ED.previous_month_end(today)
+# the sold day of those products must not be the zero-sales day of U1 (on the 3rd both would be first − 6)
+old_sale_day = last_month_end - dt.timedelta(days=5 if last_month_end - dt.timedelta(days=5) != zero_day else 6)
 def old_sale_with_returns(pid, name, days):
-    sid = insert_sale(SHINI, lina_id, last_month_end - dt.timedelta(days=5), 9, 'COMPLETED', [(pid, name, 10, 3.0, None)])
+    sid = insert_sale(SHINI, lina_id, old_sale_day, 9, 'COMPLETED', [(pid, name, 10, 3.0, None)])
     item = one('select sale_item_id from sale_items where sale_id=?', sid)
     for d in days:
         db.execute("insert into returns (store_id, sale_id, sale_item_id, product_id, cashier_id, quantity, reason, refund_amount, "
                    "refund_method, return_date) values (?,?,?,?,?,1,'Damaged',3.48,'CASH',?)",
-                   (SHINI, sid, item, pid, lina_id, dt.datetime.combine(d, dt.time(9, 0)).isoformat()))
+                   (SHINI, sid, item, pid, lina_id, ED.not_after(dt.datetime.combine(d, dt.time(9, 0)), now).isoformat()))
     db.execute('update sale_items set returned_quantity=? where sale_item_id=?', (len(days), item))
 old_sale_with_returns(juicebox, 'G Juice Box', [last_month_end - dt.timedelta(days=1), last_month_end, first])
 old_sale_with_returns(jamjar, 'G Jam Jar', [last_month_end - dt.timedelta(days=2), last_month_end - dt.timedelta(days=1), last_month_end, first])
@@ -179,6 +184,13 @@ D = call('/guardian/dashboard', SA)[1]
 AL = call('/guardian/alerts', SA)[1]['alerts']
 by = lambda code: [a for a in AL if a['code'] == code]
 start = today.replace(day=1).isoformat() + 'T00:00:00'; end = (today + dt.timedelta(days=1)).isoformat() + 'T00:00:00'
+chk('0', 'backend and test agree on today (same clock and time zone)', D['to'], today.isoformat())
+# The alerts of the month that contains a given day (yesterday is in last month on the 1st).
+def month_alerts(d): return AL if ED.same_month(d, today) else call(f'/guardian/alerts?year={d.year}&month={d.month}', SA)[1]['alerts']
+Y_IN_MONTH = ED.same_month(yesterday, today)
+AL_Y = month_alerts(yesterday)
+by_y = lambda code: [a for a in AL_Y if a['code'] == code]
+print(f'  yesterday {yesterday} is in {"this month" if Y_IN_MONTH else "last month (" + ED.month_label(yesterday) + ")"}; zero-sales day {zero_day}')
 
 # Invoices of the month and their cost status, computed here.
 inv = q("""select s.sale_id, s.subtotal, s.discount, s.total, s.completed_at, count(si.sale_item_id),
@@ -191,9 +203,13 @@ for sid, sub, disc, tot, at, lines, nocost, cost in inv:
 chk('2', 'invoices of the month', D['costData']['invoices'], len(inv))
 chk('2', 'confirmed losses (every cost known)', D['costData']['confirmedLossInvoices'], sum(1 for v in status.values() if v == 'LOSS'))
 chk('2', 'incomplete-cost invoices are not losses', D['costData']['incompleteCostInvoices'], sum(1 for v in status.values() if v == 'INCOMPLETE'))
-chk('2', 'confirmed losses: the cake sale and yesterday\'s discounted cheese (54.00 < 57.00)',
-    sorted(a['params']['invoiceNumber'] for a in by('CONFIRMED_LOSS')), sorted([s3['invoiceNumber'], one("select invoice_number from sales where store_id=? and invoice_number like 'HIST-%' and discount=6 and subtotal=60 and total>0 order by sale_id desc limit 1", SHINI)]))
-chk('2', 'discounted loss before the log: no user name', [a['actorNote'] for a in by('CONFIRMED_LOSS') if a['params']['invoiceNumber'].startswith('HIST-')], ['NOT_RECORDED'])
+hist_loss = one("select invoice_number from sales where store_id=? and invoice_number like 'HIST-%' and discount=6 and subtotal=60 and total>0 order by sale_id desc limit 1", SHINI)
+chk('2', 'confirmed losses this month: the cake sale' + (' and yesterday\'s discounted cheese (54.00 < 57.00)' if Y_IN_MONTH else ' (yesterday is last month)'),
+    sorted(a['params']['invoiceNumber'] for a in by('CONFIRMED_LOSS')), sorted([s3['invoiceNumber']] + ([hist_loss] if Y_IN_MONTH else [])))
+if not Y_IN_MONTH:
+    chk('2', f'yesterday\'s discounted cheese loss (54.00 < 57.00) is reported in its own month ({ED.month_label(yesterday)})',
+        [a['params']['invoiceNumber'] for a in by_y('CONFIRMED_LOSS') if a['params']['invoiceNumber'].startswith('HIST-')], [hist_loss])
+chk('2', 'discounted loss before the log: no user name', [a['actorNote'] for a in by_y('CONFIRMED_LOSS') if a['params']['invoiceNumber'].startswith('HIST-')], ['NOT_RECORDED'])
 chk('2', 'cake loss = 15.00 − 10.00', [a['params']['loss'] for a in by('CONFIRMED_LOSS') if a['params']['invoiceNumber'] == s3['invoiceNumber']], [5.0])
 chk('2', 'bread + milk sale is INCOMPLETE (not a loss)', status[s4['saleId']], 'INCOMPLETE')
 chk('2', 'G2a below-cost line (cake 2.00 < 3.00)', [(a['params']['productName'], a['params']['unitPrice'], a['params']['unitCost']) for a in by('BELOW_COST_SALE')],
@@ -218,10 +234,9 @@ chk('U2', 'G1 by the Store Admin shows the Store Admin role (not a cashier)', (g
     ('Ahmad Odeh', 'STORE_ADMIN'))
 chk('U2', 'G1 by a cashier shows the Cashier role', g1[s1['invoiceNumber']]['actor']['role'], 'CASHIER')
 chk('U2', 'resumed invoice: starter role recorded too', g1[s2['invoiceNumber']]['params']['startedByRole'], 'CASHIER')
-if history_days:
-    old = [a for a in by('HIGH_DISCOUNT') if a['params']['invoiceNumber'].startswith('HIST-')]
-    chk('3', 'yesterday\'s high discount: no user name (before the log)', [(a['actor'], a['actorNote'], a['params']['startedBy']) for a in old],
-        [(None, 'NOT_RECORDED', None)])
+old = [a for a in by_y('HIGH_DISCOUNT') if a['params']['invoiceNumber'].startswith('HIST-')]
+chk('3', 'yesterday\'s high discount: no user name (before the log)', [(a['actor'], a['actorNote'], a['params']['startedBy']) for a in old],
+    [(None, 'NOT_RECORDED', None)])
 
 # G5 – same numbers as the Stock Alerts report.
 inv_rep = call('/reports/inventory', SA)[1]
@@ -251,10 +266,9 @@ chk('6', 'G7 days and severity', {a['params']['day']: a['severity'] for a in by(
 today_g7 = [a for a in by('CANCELED_INVOICES') if a['params']['day'] == today.isoformat()]
 if today_g7:
     chk('6', 'today: canceled by Yousef (from the log), not Lina who started them', today_g7[0]['params']['byUser'], [{'name': 'Yousef Khalil', 'count': 3, 'role': 'CASHIER'}])
-if history_days:
-    y = [a for a in by('CANCELED_INVOICES') if a['params']['day'] == history_days[0].isoformat()]
-    chk('6', 'yesterday: 6 cancellations, no names (before the log)', (y[0]['severity'], y[0]['params']['notRecorded'], y[0]['actorNote']) if y else None,
-        ('HIGH', 6, 'NOT_RECORDED'))
+y = [a for a in by_y('CANCELED_INVOICES') if a['params']['day'] == yesterday.isoformat()]
+chk('6', 'yesterday: 6 cancellations, no names (before the log)', (y[0]['severity'], y[0]['params']['notRecorded'], y[0]['actorNote']) if y else None,
+    ('HIGH', 6, 'NOT_RECORDED'))
 
 # G8 – returns.
 ret = q("select substr(return_date,1,10), sum(refund_amount), count(*) from returns where store_id=? and return_date>=? and return_date<? group by 1", SHINI, start, end)
@@ -290,7 +304,7 @@ def g8b_expected(month_start, month_end):
 chk('7', 'G8b = independent episode check (this month)', {a['params']['productName']: a['params']['count'] for a in by('PRODUCT_RETURNS_REPEATED')},
     g8b_expected(start, end))
 chk('7', 'G8b olive oil returned 3 times in 7 days', [a['params']['count'] for a in by('PRODUCT_RETURNS_REPEATED') if a['params']['productName'] == 'G Olive Oil'], [3])
-chk('G8b', 'Juice Box: Oct 30 + Oct 31 + Nov 1 → reported this month, count 3',
+chk('G8b', f'Juice Box: {ED.day_label(last_month_end - dt.timedelta(days=1))} + {ED.day_label(last_month_end)} + {ED.day_label(first)} → reported this month, count 3',
     [a['params']['count'] for a in by('PRODUCT_RETURNS_REPEATED') if a['params']['productName'] == 'G Juice Box'], [3])
 chk('G8b', 'Jam Jar reached 3 last month → not again this month',
     [a for a in by('PRODUCT_RETURNS_REPEATED') if a['params']['productName'] == 'G Jam Jar'], [])
@@ -343,11 +357,18 @@ avail = [float(p['points']) for p in D['health']['parts'] if p['available']]
 raw = sum(v for v in [25 * healthy / len(prods)] + ([25 * (1 - L / F)] if parts['PROFIT']['available'] else []) + [25 * (1 - len(hd) / C), 25 * (1 - len(alert_days) / len(active))])
 chk('11', 'score', D['health']['score'], int(Decimal(raw / (25 * len(avail)) * 100).quantize(Decimal('1'), ROUND_HALF_UP)) if len(avail) >= 3 else None)
 
-# U1: the zero-sales alert day counts as an active day.
-if zero_day.month == today.month:
-    chk('U1', 'G7 on a day without any completed sale', [a['severity'] for a in by('CANCELED_INVOICES') if a['params']['day'] == zero_day.isoformat()], ['MEDIUM'])
-    chk('U1', 'that day has no sale but is an active day', (zero_day.isoformat() in done, zero_day.isoformat() in alert_days), (False, True))
-    chk('U1', 'activeDays = days with a sale ∪ alert days', parts['ACTIVITY']['numbers']['activeDays'], len(active))
+# U1: the zero-sales alert day counts as an active day — checked in the month that contains it.
+if ED.same_month(zero_day, today):
+    al_z, done_z, parts_z = AL, done, parts
+else:
+    zs, ze = ED.month_bounds(zero_day)
+    al_z = month_alerts(zero_day)
+    done_z = dict(q("select substr(completed_at,1,10), count(*) from sales where store_id=? and status='COMPLETED' and subtotal>0 and completed_at>=? and completed_at<? group by 1", SHINI, zs, ze))
+    parts_z = {p['part']: p for p in call(f'/guardian/dashboard?year={zero_day.year}&month={zero_day.month}', SA)[1]['health']['parts']}
+alert_days_z = {a['day'] for a in al_z if a['rule'] in ('G7', 'G8a', 'G9')}
+chk('U1', f'G7 on a day without any completed sale ({zero_day})', [a['severity'] for a in al_z if a['code'] == 'CANCELED_INVOICES' and a['params']['day'] == zero_day.isoformat()], ['MEDIUM'])
+chk('U1', 'that day has no sale but is an active day', (zero_day.isoformat() in done_z, zero_day.isoformat() in alert_days_z), (False, True))
+chk('U1', 'activeDays = days with a sale ∪ alert days', parts_z['ACTIVITY']['numbers']['activeDays'], len(set(done_z) | alert_days_z))
 
 # U3: the number is unchanged; while a HIGH alert is open the band is at most ATTENTION.
 highs = [a for a in AL if a['severity'] == 'HIGH']

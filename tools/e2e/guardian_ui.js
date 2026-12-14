@@ -4,6 +4,7 @@ const { requireDisposable } = require('./safety.js');
 const { out: S } = requireDisposable(); // stops unless this is the disposable test run
 const { chromium } = require('playwright');
 const { execSync } = require('child_process');
+const { monthNav, yesterdayInMonth, browserLaunchEnv, syncBrowserClock } = require('./e2e_dates.js');
 let pass = 0, fail = 0; const fails = [];
 const ok = (n, c, i = '') => { c ? pass++ : (fail++, fails.push(n)); console.log(c ? 'PASS' : 'FAIL', n, c ? '' : i); };
 const sql = s => execSync(`python3 ${__dirname}/dbq.py --list "${s}"`).toString().trim(); // read-only
@@ -14,6 +15,7 @@ const api = (path, user) => {
 let b;
 async function login(u, pw, w = 1440, h = 1000, scale = 2) {
   const ctx = await b.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: scale });
+  await syncBrowserClock(ctx); // simulated-date runs only (run.sh CLIXSELL_E2E_FAKETIME)
   const p = await ctx.newPage(); const st = { errors: [], bad: [] };
   p.on('pageerror', e => st.errors.push(e.message));
   p.on('response', r => { if (r.url().includes(':8080/api') && r.status() >= 500) st.bad.push(r.status() + ' ' + r.url()); });
@@ -44,7 +46,7 @@ const post = (path, token, body) => JSON.parse(execSync(`curl -s -X POST localho
 const get = (path, token) => JSON.parse(execSync(`curl -s localhost:8080/api${path} -H 'Authorization: Bearer ${token}'`));
 
 (async () => {
-  b = await chromium.launch(process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' } } : {});
+  b = await chromium.launch({ ...(process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' } } : {}), env: browserLaunchEnv() });
   const D = api('/guardian/dashboard', 'shini.admin');
   const fmt = v => '₪ ' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -113,7 +115,10 @@ const get = (path, token) => JSON.parse(execSync(`curl -s localhost:8080/api${pa
   ok('U4: G2c shown as a product margin risk, not an invoice loss', all.includes('Below cost after its share of the discount')
     && all.includes('Allocation-based product margin risk, NOT a confirmed invoice loss.') && all.includes('G Yogurt'));
   ok('U8: linked alerts say "Also reported as … one issue"', all.includes('Also reported as: '));
-  ok('yesterday\'s events: user not recorded', all.includes('User not recorded (before the activity log started)'));
+  // Yesterday's history sale (no activity row) is an alert of yesterday's month: on the 1st that is last month,
+  // so there it is checked after switching to the previous month below.
+  const yInMonth = yesterdayInMonth(D.to);
+  if (yInMonth) ok('yesterday\'s events: user not recorded', all.includes('User not recorded (before the activity log started)'));
   ok('cancellations today: by Yousef Khalil – Cashier (3)', all.includes('By: Yousef Khalil – Cashier (3)'));
   await p.mouse.wheel(0, -5000); await p.waitForTimeout(600);
   await p.screenshot({ path: `${S}/g03_en_all_alerts.png` });
@@ -172,16 +177,35 @@ const get = (path, token) => JSON.parse(execSync(`curl -s localhost:8080/api${pa
   await click(p, 'Guardian Mode', 2500);
   await click(p, 'Refresh', 2000);
   ok('Refresh reloads the dashboard', (await txt(p)).includes(`Smart alerts (`));
-  // Previous month: current sections are labelled.
-  await p.getByRole('button', { name: /November/ }).first().click({ timeout: 8000 }); await p.waitForTimeout(800);
-  await p.getByRole('menuitem', { name: 'October' }).first().click({ timeout: 8000 });
-  await p.waitForTimeout(2500);
+  // Previous month: current sections are labelled. The months come from the backend's today (D.to), never from
+  // fixed names: in January the previous month is December of the year before, so the year is changed too
+  // (year first going back, month first coming back, so no future month is ever selected).
+  const nav = monthNav(D.to);
+  const choose = async (shown, wanted) => {
+    await p.getByRole('button', { name: shown }).first().click({ timeout: 8000 }); await p.waitForTimeout(800);
+    await p.getByRole('menuitem', { name: String(wanted), exact: true }).first().click({ timeout: 8000 }); await p.waitForTimeout(1500);
+  };
+  const year = y => new RegExp(`^${y}$`);
+  if (nav.yearChanges) await choose(year(nav.current.year), nav.previous.year);
+  await choose(new RegExp(nav.current.name), nav.previous.name);
+  await p.waitForTimeout(1000);
   t = await txt(p);
-  ok('previous month: past note + "Now" labels on current sections', t.includes('Past month:') && t.includes('Now') && t.includes('Cashier area: the chosen period'));
+  ok(`previous month (${nav.previous.name} ${nav.previous.year}): past note + "Now" labels on current sections`, t.includes('Past month:') && t.includes('Now') && t.includes('Cashier area: the chosen period'));
   await p.screenshot({ path: `${S}/g16_en_past_month.png` });
-  await p.getByRole('button', { name: /October/ }).first().click({ timeout: 8000 }); await p.waitForTimeout(800);
-  await p.getByRole('menuitem', { name: 'November' }).first().click({ timeout: 8000 });
-  await p.waitForTimeout(2500);
+  if (!yInMonth) {
+    await click(p, 'View all alerts', 2000);
+    let past = '';
+    for (let i = 0; i < 22; i++) {
+      past += await txt(p);
+      await p.mouse.move(720, 1075); await p.mouse.wheel(0, 250); await p.waitForTimeout(500);
+    }
+    ok(`yesterday's events (in ${nav.previous.name}): user not recorded`, past.includes('User not recorded (before the activity log started)'));
+    await p.keyboard.press('Escape'); await p.waitForTimeout(800);
+  }
+  await choose(new RegExp(nav.previous.name), nav.current.name);
+  if (nav.yearChanges) await choose(year(nav.previous.year), nav.current.year);
+  await p.waitForTimeout(1000);
+  ok(`back on the current month (${nav.current.name} ${nav.current.year}): no past-month note`, !(await txt(p)).includes('Past month:'));
 
   // Arabic.
   await click(p, 'العربية', 3000);

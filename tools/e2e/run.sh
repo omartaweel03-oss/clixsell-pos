@@ -49,6 +49,29 @@ for port in 8080 8090; do
   fi
 done
 
+# Optional, TEST ONLY: run the whole stack (backend, scripts, browser) on a simulated date, e.g.
+#   CLIXSELL_E2E_FAKETIME="2027-01-01 08:30:00" ... run.sh ... guardian
+# One shared offset (libfaketime "+N" seconds) for every process, so the backend and the checks agree to the
+# second and time keeps running. Used to prove the date-dependent suites on the 1st of a month, in January
+# and around 29 February. Nothing is faked unless this variable is set.
+if [ -n "${CLIXSELL_E2E_FAKETIME:-}" ]; then
+  FT_LIB=""
+  for f in /usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1 /usr/lib/faketime/libfaketime.so.1 /usr/local/lib/faketime/libfaketime.so.1; do
+    [ -f "$f" ] && { FT_LIB=$f; break; }
+  done
+  [ -n "$FT_LIB" ] || { echo "CLIXSELL_E2E_FAKETIME needs libfaketime (apt-get install faketime)" >&2; exit 2; }
+  target=$(date -d "$CLIXSELL_E2E_FAKETIME" +%s) || { echo "Bad CLIXSELL_E2E_FAKETIME: $CLIXSELL_E2E_FAKETIME" >&2; exit 2; }
+  offset=$(( target - $(date +%s) ))
+  # libfaketime: "+N" or "-N" ("+-N" is silently ignored = the real date, seen on a past date)
+  if [ "$offset" -ge 0 ]; then offset="+$offset"; fi
+  export LD_PRELOAD="$FT_LIB" FAKETIME="$offset" FAKETIME_DONT_FAKE_MONOTONIC=1
+  seen=$(date +%s)
+  if [ $(( seen - target )) -gt 120 ] || [ $(( target - seen )) -gt 120 ]; then
+    echo "E2E STOP: the simulated clock is not in effect (asked $CLIXSELL_E2E_FAKETIME, processes see $(date '+%F %T'))" >&2; exit 2
+  fi
+  echo "SIMULATED DATE (test only): every process of this run sees $(date '+%Y-%m-%d %H:%M:%S %Z') as now"
+fi
+
 export NODE_PATH="${NODE_PATH:-$(npm root -g 2>/dev/null || true)}"
 OUT_ROOT="${CLIXSELL_E2E_OUT_ROOT:-$HERE/out}"
 BACKEND_PID=""; WEB_PID=""; WORK=""; TOKEN=""
