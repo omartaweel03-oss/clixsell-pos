@@ -82,6 +82,8 @@ try {
 
   # 2. the clean-Windows rule: the Microsoft C++ runtime is never assumed to be on the computer
   Check 'inbox: kernel32/user32/api-ms-win-crt-*/ucrtbase are Windows' ((Test-WindowsInboxDll 'KERNEL32.dll') -and (Test-WindowsInboxDll 'USER32.DLL') -and (Test-WindowsInboxDll 'api-ms-win-crt-runtime-l1-1-0.dll') -and (Test-WindowsInboxDll 'ucrtbase.dll'))
+  # the Java runtime's sound library (runtime/bin/jsound.dll) imports DirectSound, part of every Windows 10/11 (CI run 49387356610)
+  Check 'inbox: DirectSound (dsound.dll) used by the Java runtime is Windows' (Test-WindowsInboxDll 'DSOUND.dll')
   $vc = @('MSVCP140.dll', 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'concrt140.dll', 'vccorlib140.dll', 'vcomp140.dll', 'mfc140u.dll')
   Check 'inbox: no C++ runtime DLL counts as part of Windows' (@($vc | Where-Object { Test-WindowsInboxDll $_ }).Count -eq 0)
 

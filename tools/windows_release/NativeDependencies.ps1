@@ -24,7 +24,7 @@ $script:WindowsInboxDlls = @(
   'advapi32.dll', 'authz.dll', 'avrt.dll', 'bcrypt.dll', 'bcryptprimitives.dll', 'cfgmgr32.dll', 'comctl32.dll',
   'comdlg32.dll', 'combase.dll', 'credui.dll', 'crypt32.dll', 'cryptbase.dll', 'cryptnet.dll', 'cryptsp.dll',
   'd2d1.dll', 'd3d10warp.dll', 'd3d11.dll', 'd3d12.dll', 'd3d9.dll', 'd3dcompiler_47.dll', 'dbghelp.dll',
-  'dcomp.dll', 'devobj.dll', 'dnsapi.dll', 'dwmapi.dll', 'dwrite.dll', 'dxcore.dll', 'dxgi.dll', 'dxva2.dll',
+  'dcomp.dll', 'devobj.dll', 'dnsapi.dll', 'dsound.dll', 'dwmapi.dll', 'dwrite.dll', 'dxcore.dll', 'dxgi.dll', 'dxva2.dll',
   'gdi32.dll', 'gdiplus.dll', 'glu32.dll', 'hid.dll', 'iertutil.dll', 'imm32.dll', 'iphlpapi.dll', 'kernel32.dll',
   'kernelbase.dll', 'ksuser.dll', 'mf.dll', 'mfplat.dll', 'mfreadwrite.dll', 'mmdevapi.dll', 'mpr.dll',
   'mscoree.dll', 'msctf.dll', 'msimg32.dll', 'msvcrt.dll', 'mswsock.dll', 'ncrypt.dll', 'netapi32.dll',
