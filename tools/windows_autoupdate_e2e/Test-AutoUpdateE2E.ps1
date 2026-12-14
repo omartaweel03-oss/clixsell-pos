@@ -404,6 +404,9 @@ try {
     Start-Sleep -Seconds 20
 
     # 4. success A -> B  (backups\update-<from>-to-<to>-<time>\clixsell.db + BACKUP.json)
+    # stop the updater service BEFORE B is on the feed: its own first check after the last setup could otherwise
+    # install B in the background before Invoke-ServiceCheck restarts it (a race, not an updater fault)
+    Stop-Service ClixSellUpdater
     Check ((Get-CurrentDir) -eq $DirA) 'still on A before step 4 (nothing was installed in the background)'
     Publish $B 1
     $dbBefore = Sha (Join-Path $DataDir 'data\clixsell.db')
