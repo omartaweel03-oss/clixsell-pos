@@ -13,7 +13,11 @@ filled THROUGH THE REAL API (so every database rule and outbox trigger runs):
     an upper bound of the same linear scan.
 Resources: the server's RSS and CPU seconds (from /proc), database size, SQLITE_BUSY / "database is locked" in the log.
 
-usage: python3 tools/e2e/perf_stress_check.py <store jar> [products=5000] [sales=20000] [extra=30000]
+Margins: by default 30 % of the products are priced at or below cost (750 below, 750 equal), so almost every invoice
+is a Guardian loss alert: a WORST CASE for Guardian Mode. With the word "realistic" as the 5th argument every cost is
+70 % of the price (no loss alerts from the data itself). The number of Guardian alerts and the answer size are printed.
+
+usage: python3 tools/e2e/perf_stress_check.py <store jar> [products=5000] [sales=20000] [extra=30000] [worstcase|realistic]
 """
 import json, os, random, shutil, statistics, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +26,7 @@ JAR = os.path.realpath(sys.argv[1])
 PRODUCTS = int(sys.argv[2]) if len(sys.argv) > 2 else 5000
 SALES = int(sys.argv[3]) if len(sys.argv) > 3 else 20000
 EXTRA = int(sys.argv[4]) if len(sys.argv) > 4 else 30000
+REALISTIC = len(sys.argv) > 5 and sys.argv[5] == 'realistic'
 PORT, LIMIT_MS = 8188, 3000
 PROJECT = os.path.realpath(os.path.join(os.path.dirname(__file__), '..', '..'))
 WORK = tempfile.mkdtemp(prefix='clixsell-perfstress.')
@@ -56,8 +61,9 @@ def stats_line(name, ms, codes, ok_codes=(200, 201)):
     p95 = pct(ms, 95)
     ok = p95 <= LIMIT_MS and err == 0
     if not ok: fails += 1
+    bad = sorted({c for c in codes if c not in ok_codes})
     print(f'{("PASS " if ok else "FAIL ") + name:34s} {len(ms):6d} {statistics.mean(ms):8.1f} {pct(ms, 50):8.1f} {p95:8.1f} {pct(ms, 99):8.1f} {max(ms):8.1f}  '
-          f'{100 * err / len(codes):5.2f}%', flush=True)
+          f'{100 * err / len(codes):5.2f}%' + (f'  (status {bad})' if bad else ''), flush=True)
 
 
 HDR = f'{"request":34s} {"n":>6s} {"avg ms":>8s} {"P50":>8s} {"P95":>8s} {"P99":>8s} {"max":>8s}  errors'
@@ -74,7 +80,7 @@ def proc_usage(pid):
 
 
 print(f'environment: {os.cpu_count()} CPUs, {os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30:.1f} GiB RAM, '
-      f'{subprocess.run(["java", "-version"], capture_output=True, text=True).stderr.splitlines()[0]}, Linux container (not Windows)', flush=True)
+      f'{[l for l in subprocess.run(["java", "-version"], capture_output=True, text=True).stderr.splitlines() if not l.startswith("Picked up")][0]}, Linux container (not Windows)', flush=True)
 proc = subprocess.Popen(['java', '-jar', JAR, '--spring.profiles.active=demo', f'--server.port={PORT}',
                          f'--spring.datasource.url=jdbc:sqlite:{DB}?foreign_keys=on', '--clixsell.db.create-if-missing=true',
                          f'--clixsell.backup.dir={WORK}/backups', '--clixsell.sync.scheduler=false'],
@@ -90,7 +96,7 @@ try:
 
     def add_product(i):
         return req('/api/products', admin, {'name': f'Perf product {i:05d}', 'barcode': f'{29000000 + i:08d}', 'category': ('dairy', 'bakery', 'beverages', 'snacks', 'groceries')[i % 5],
-                                            'sellingPrice': 2 + (i % 50) / 10, 'costPrice': 1 + (i % 40) / 10, 'quantity': 1000000, 'minStock': 5, 'supplierName': 'Perf Supplier'})[0]
+                                            'sellingPrice': 2 + (i % 50) / 10, 'costPrice': round((2 + (i % 50) / 10) * 0.7, 2) if REALISTIC else 1 + (i % 40) / 10, 'quantity': 1000000, 'minStock': 5, 'supplierName': 'Perf Supplier'})[0]
     with ThreadPoolExecutor(4) as ex:
         pc = list(ex.map(add_product, range(PRODUCTS)))
     print(f'products: {pc.count(201)}/{PRODUCTS} created in {time.time() - t0:.0f} s', flush=True)
@@ -101,7 +107,7 @@ try:
     def sell(i, token=None):
         r = random.Random(i)
         items = [{'productId': r.choice(ids), 'quantity': r.randint(1, 3)} for _ in range(r.randint(1, 4))]
-        b = {'items': items, 'paymentMethod': r.choice(['CARD', 'CASH', 'WALLET']), 'clientRequestId': f'perf-{i}'}
+        b = {'items': items, 'paymentMethod': r.choice(['CARD', 'CASH', 'WALLET']), 'clientRequestId': f'perf-{i:07d}'}
         if b['paymentMethod'] == 'CASH': b['cashReceived'] = 1000
         s = time.perf_counter(); code, body = req('/api/sales', token or (c1 if i % 2 else c2), b)
         if body and i % 40 == 0:
@@ -146,6 +152,10 @@ try:
             for _ in range(30):
                 m, c = timed(fn); ms.append(m); cs.append(c)
             stats_line(name, ms, cs)
+        st, al = req('/api/guardian/alerts', admin)
+        size = len(json.dumps(al)) if al else 0
+        print(f'{"  Guardian alerts in this month":34s} {len((al or {}).get("alerts") or []):6d} alerts, answer {size / 1024:.0f} KiB '
+              f'({"realistic margins" if REALISTIC else "worst case: 30 % of products at or below cost"})', flush=True)
 
     def one_count():
         import sqlite3

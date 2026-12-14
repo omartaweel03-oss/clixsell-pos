@@ -24,6 +24,10 @@ suite), then verifies the DATABASE ROWS, not only the HTTP answers:
      PRAGMA integrity_check ok.
   J  backup through the API while cashiers sell, restore into a new folder with the restore tool -> the restored copy
      passes integrity_check and has the same money totals as the database had at the backup.
+  K  discount edge cases: a percent discount equal to the store maximum, and the retry (same clientRequestId) of a
+     percent-discount checkout whose exact discount has more than 2 decimals -> must be accepted / return the same sale.
+Only rows created by this check are verified (the demo data's own sales are left out). Refused answers are listed per
+section with the server's reason, so every FAIL can be classified.
 
 usage: python3 tools/e2e/deep_financial_check.py <store jar> [out dir]
 """
@@ -39,6 +43,7 @@ WORK = tempfile.mkdtemp(prefix='clixsell-deepfin.')
 assert not WORK.startswith(PROJECT + os.sep), 'work folder must be outside the project'
 DB = os.path.join(WORK, 'deep.db')
 R = {'pass': 0, 'fail': 0}; FAILS = []
+ERRS = []; ERR_LOCK = threading.Lock()  # every non-2xx answer: (path, status, code, message), printed per section
 proc = None
 
 
@@ -57,8 +62,12 @@ def req(path, token=None, method=None, body=None, timeout=60):
             b = resp.read(); return resp.status, (json.loads(b) if b else None)
     except urllib.error.HTTPError as e:
         b = e.read()
-        try: return e.code, (json.loads(b) if b else None)
-        except ValueError: return e.code, None
+        try: body = json.loads(b) if b else None
+        except ValueError: body = None
+        with ERR_LOCK:
+            ERRS.append((path.split('?')[0], e.code, str((body or {}).get('code') or (body or {}).get('error') or '')[:40],
+                         (str((body or {}).get('message') or '') + ' ' + json.dumps((body or {}).get('fieldErrors') or {}, ensure_ascii=False))[:200]))
+        return e.code, body
     except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
         return 0, {'error': str(e)}
 
@@ -77,6 +86,15 @@ def start():
         if req('/auth/login', method='POST', body={'username': 'sysadmin', 'password': 'Admin12345'})[0] == 200: return
         time.sleep(0.5)
     raise SystemExit('backend did not start')
+
+
+def answers(sec):
+    """Shows (and forgets) the refused answers of a section, so every FAIL comes with the server's own reason."""
+    from collections import Counter
+    with ERR_LOCK:
+        c = Counter(ERRS); ERRS.clear()
+    for (path, st, code, msg), n in sorted(c.items(), key=lambda x: -x[1]):
+        print(f'    [{sec}] refused x{n}: {path} {st} {code} {msg}', flush=True)
 
 
 def kill9():
@@ -108,8 +126,8 @@ def cash_rounding(total_minor, step):
 
 
 def invariants(sec, store_id=None):
-    """C + D + stock: every completed sale and every return, recomputed from the rows."""
-    where = '' if store_id is None else f' and s.store_id={int(store_id)}'
+    """C + D + stock: every completed sale and every return created by this check, recomputed from the rows."""
+    where = f' and s.sale_id > {int(BASE_SALE)}' + ('' if store_id is None else f' and s.store_id={int(store_id)}')
     bad = []
     stores = {sid: (Decimal(str(tax)), Decimal(str(mx)), step) for sid, tax, mx, step in rows('select store_id, tax_rate, max_discount_percent, cash_rounding_minor from stores')}
     sales = rows('select s.sale_id, s.store_id, s.subtotal, s.discount, s.tax_rate, s.tax, s.total, s.rounding_minor, s.cash_currency '
@@ -151,7 +169,7 @@ def invariants(sec, store_id=None):
     for (sid,) in full:
         if (refunds.get(sid) or 0) != minor(pays[sid][0][1]): bad.append((sid, f'full return refunds {refunds.get(sid)} != paid {minor(pays[sid][0][1])}'))
     # returned quantity per line = sum of its returns
-    for iid, rq, s_ in rows('select i.sale_item_id, i.returned_quantity, coalesce((select sum(quantity) from returns r where r.sale_item_id=i.sale_item_id),0) from sale_items i'):
+    for iid, rq, s_ in rows(f'select i.sale_item_id, i.returned_quantity, coalesce((select sum(quantity) from returns r where r.sale_item_id=i.sale_item_id),0) from sale_items i where i.sale_id > {int(BASE_SALE)}'):
         if rq != s_: bad.append((iid, 'returned_quantity'))
     neg = one('select count(*) from products where quantity < 0')
     chk(sec, f'invariants on {len(sales)} completed sales and {one("select count(*) from returns")} returns (totals, tax, rounding, payment, change, fx, receipt, refunds)', bad[:5], [])
@@ -162,8 +180,9 @@ def invariants(sec, store_id=None):
 def stock_check(sec, initial):
     """stock now = initial - sold (pieces, packages x units) + returned, per product."""
     sold = dict(rows("select i.product_id, sum(i.quantity * coalesce(i.units_per_package,1)) from sale_items i join sales s on s.sale_id=i.sale_id "
-                     "where s.status='COMPLETED' group by i.product_id"))
-    back = dict(rows('select r.product_id, sum(r.quantity * coalesce(i.units_per_package,1)) from returns r join sale_items i on i.sale_item_id=r.sale_item_id group by r.product_id'))
+                     f"where s.status='COMPLETED' and s.sale_id > {int(BASE_SALE)} group by i.product_id"))
+    back = dict(rows('select r.product_id, sum(r.quantity * coalesce(i.units_per_package,1)) from returns r join sale_items i on i.sale_item_id=r.sale_item_id '
+                     f'where r.return_id > {int(BASE_RET)} group by r.product_id'))
     now = dict(rows('select product_id, quantity from products'))
     bad = [(p, initial[p], sold.get(p, 0), back.get(p, 0), now[p]) for p in initial if initial[p] - sold.get(p, 0) + back.get(p, 0) != now[p]]
     chk(sec, f'stock of {len(initial)} products = initial - sold + returned', bad[:5], [])
@@ -174,7 +193,7 @@ try:
     SA, NA = login('shini.admin', 'Admin-Pass-1'), login('neshan.admin', 'Admin-Pass-1')
     C1, C2, NC = login('shini.cashier', 'Cashier-Pass-1'), login('shini.cashier2', 'Cashier-Pass-1'), login('neshan.cashier', 'Cashier-Pass-1')
     SHINI = one("select store_id from users where username='shini.admin'")
-    print('--- setup: Shini requires cash shifts, cash rounding 0.10, tax 16 %, max discount 10 %; USD cash accepted at a manual rate')
+    print('--- setup: demo data is left out of every check (only rows created here); Shini requires cash shifts, cash rounding 0.10, tax 16 %, max discount 10 %; USD cash accepted at a manual rate')
     chk('0', 'store settings', req('/store/settings', SA, 'PUT', {'requireCashShift': True, 'cashRoundingMinor': 10, 'taxRate': 16, 'maxDiscountPercent': 10})[0], 200)
     req('/fx/policies/USD', SA, 'PUT', {'acceptCash': True, 'mode': 'MANUAL_DAILY'})
     rate1 = req('/fx/rates/manual', SA, 'POST', {'currency': 'USD', 'rate': '3.70', 'reason': 'Deep check fixture', 'confirmDeviation': True})[1]
@@ -182,8 +201,8 @@ try:
     shifts = {}
     for tok, name in ((C1, 'Deep Till 1'), (C2, 'Deep Till 2')):
         d = req('/drawers', SA, 'POST', {'name': name})[1]
-        s, b = req('/shifts', tok, 'POST', {'drawerId': d['drawerId'], 'openingCash': 500})
-        chk('0', f'{name}: shift opened with 500.00', s, 201 if s == 201 else 200)
+        s, b = req('/shifts', tok, 'POST', {'drawerId': d['drawerId'], 'openingCash': 5000})
+        chk('0', f'{name}: shift opened with 5000.00 (enough for change)', s in (200, 201), True)
         shifts[tok] = b['shiftId']
         req(f'/shifts/{b["shiftId"]}/currencies', tok, 'POST', {'currency': 'USD', 'openingAmount': '0'})
     prods = []
@@ -197,11 +216,15 @@ try:
     nprod = req('/products', NA, 'POST', {'name': 'Neshan deep item', 'barcode': '7295088888882', 'category': 'groceries', 'sellingPrice': 4,
                                           'quantity': 100, 'minStock': 1, 'supplierName': 'Neshan Supplier'})[1]['productId']
     initial = dict(rows('select product_id, quantity from products'))
+    BASE_SALE = one('select coalesce(max(sale_id), 0) from sales')     # demo sales before this check are not ours
+    BASE_RET = one('select coalesce(max(return_id), 0) from returns')
+    PRICE = {pid: Decimal(str(pr)) for pid, pr in rows('select product_id, selling_price from products')}
 
     # ── A: concurrent mixed checkouts with duplicates ─────────────────────────────────────────────────────
     print('--- A. 2 cashiers x 6 threads, 360 checkouts, every 3rd sent 3 times at once with the same id')
     results, lock = {}, threading.Lock()
     codes = []
+    dup_codes = {}   # request id sent 3 times at once -> (answers, discount type)
 
     def body_for(i):
         r = random.Random(1000 + i)
@@ -209,11 +232,18 @@ try:
         kind = r.choice(['CASH', 'CASH', 'CARD', 'WALLET', 'BANK_TRANSFER', 'CHEQUE', 'USD'])
         b = {'items': items, 'clientRequestId': f'deep-A-{i}'}
         if r.random() < 0.5:
-            b['discountType'], b['discountValue'] = r.choice([('PERCENT', r.choice([2, 5, 7.5, 10])), ('AMOUNT', r.choice([0.5, 1, 1.25]))])
+            b['discountType'], b['discountValue'] = r.choice([('PERCENT', r.choice([2, 5, 7.5])), ('AMOUNT', r.choice([0.5, 1, 1.25]))])
+            sub = sum(PRICE[x['productId']] * x['quantity'] for x in items)
+            if b['discountType'] == 'AMOUNT' and Decimal(str(b['discountValue'])) > sub / 10:   # above 10 %: refused by design
+                b['discountValue'] = float((sub / 10).quantize(Decimal('0.01'), rounding='ROUND_DOWN'))
         if kind == 'CASH':
             b['paymentMethod'] = 'CASH'; b['cashReceived'] = 500
         elif kind == 'USD':
-            b.update(paymentMethod='CASH', cashCurrency='USD', cashReceivedForeign='200', appliedRateId=rate1['appliedRateId'])
+            # the smallest usual amount that covers the invoice (a 200 USD note for a small invoice drains the ILS drawer,
+            # and the server then correctly refuses with CHANGE_UNAVAILABLE)
+            need = sum(PRICE[x['productId']] * x['quantity'] for x in items) * Decimal('1.16') / Decimal('3.70')
+            usd = next(a for a in (10, 20, 50, 100, 150, 200) if a >= need)
+            b.update(paymentMethod='CASH', cashCurrency='USD', cashReceivedForeign=str(usd), appliedRateId=rate1['appliedRateId'])
         elif kind == 'CHEQUE':
             b.update(paymentMethod='CHEQUE', cheque={'number': f'DP-{i:05d}', 'bank': 'Test Bank', 'dueDate': '2027-06-30'})
         else:
@@ -228,16 +258,23 @@ try:
         with lock:
             for s, x in outs:
                 codes.append(s)
-                if s == 201: results.setdefault(i, set()).add(x['saleId'])
+                if s in (200, 201): results.setdefault(i, set()).add(x['saleId'])
+            if n == 3: dup_codes[i] = (sorted(s for s, _ in outs), b.get('discountType'))
     with ThreadPoolExecutor(12) as ex:
         list(ex.map(lambda i: send(i, C1 if i % 2 else C2), range(360)))
     chk('A', 'no 5xx and no connection error', sorted({c for c in codes if c >= 500 or c == 0}), [])
-    chk('A', 'every checkout id answered 201 (also the duplicates: the same sale)', len(results), 360)
+    chk('A', 'every checkout id completed (201, its duplicates 200 = the same sale)', len(results), 360)
+    plain = {i: c for i, (c, dt) in dup_codes.items() if dt != 'PERCENT'}
+    pct = {i: c for i, (c, dt) in dup_codes.items() if dt == 'PERCENT'}
+    chk('A', f'{len(plain)} ids sent 3 times at once (no percent discount): one 201 + two 200', sorted({tuple(c) for c in plain.values()}), [(200, 200, 201)])
+    # a retry of a checkout with a PERCENT discount must also get its sale back (200); see the results report
+    chk('A', f'{len(pct)} ids sent 3 times at once WITH a percent discount: one 201 + two 200', sorted({tuple(c) for c in pct.values()}), [(200, 200, 201)])
     chk('A', 'one sale id per request id in every answer', [i for i, s in results.items() if len(s) != 1], [])
     chk('A', 'DB: exactly one sale per request id', one("select count(*) from sales where client_request_id like 'deep-A-%'"), 360)
     chk('A', 'DB: no request id twice', one("select count(*) from (select client_request_id from sales where client_request_id like 'deep-A-%' group by 1 having count(*)>1)"), 0)
 
     # ── B: stock race ─────────────────────────────────────────────────────────────────────────────────────
+    answers('A')
     print('--- B. stock race: 40 concurrent 1-unit checkouts, 10 in stock')
     with ThreadPoolExecutor(20) as ex:
         rc = list(ex.map(lambda i: req('/sales', C1 if i % 2 else C2, 'POST', {'items': [{'productId': race, 'quantity': 1}], 'paymentMethod': 'CARD',
@@ -245,11 +282,14 @@ try:
     chk('B', 'exactly 10 sold (201), 30 refused (409)', (rc.count(201), rc.count(409)), (10, 30))
     chk('B', 'DB: race item stock 0', one('select quantity from products where product_id=?', race), 0)
     before = one('select count(*) from sales')
+    s, b = req('/sales', C1, 'POST', {'items': [{'productId': prods[0], 'quantity': 6000}], 'paymentMethod': 'CARD'})
+    chk('B', 'a quantity above the stock (6000 > 5000) is refused: 409 INSUFFICIENT_STOCK', (s, (b or {}).get('code')), (409, 'INSUFFICIENT_STOCK'))
     s, b = req('/sales', C1, 'POST', {'items': [{'productId': prods[0], 'quantity': 999999}], 'paymentMethod': 'CARD'})
-    chk('B', 'a quantity above the stock is refused', s, 409)
+    chk('B', 'a quantity above the 10000 line limit is refused: 400', s, 400)
     chk('B', 'DB: nothing written by the refused checkout', one('select count(*) from sales'), before)
 
     # ── C: invariants ─────────────────────────────────────────────────────────────────────────────────────
+    answers('B')
     print('--- C. totals / tax / rounding / payments / receipts on every row')
     invariants('C'); stock_check('C', initial)
     chk('C', 'cash rounding actually exercised (some ILS cash sale rounded)', one("select count(*) from sales where rounding_minor <> 0") > 0, True)
@@ -257,10 +297,11 @@ try:
         ['BANK_TRANSFER', 'CARD', 'CASH', 'CHEQUE', 'WALLET'])
 
     # ── D: returns ────────────────────────────────────────────────────────────────────────────────────────
+    answers('C')
     print('--- D. partial / complete / over-return / duplicate return key')
     multi = rows("select s.sale_id, i.sale_item_id, i.quantity, p.payment_method from sales s join sale_items i on i.sale_id=s.sale_id "
                  "join payments p on p.sale_id=s.sale_id where s.client_request_id like 'deep-A-%' and i.quantity >= 2 and p.payment_method in ('CASH','CARD') "
-                 "and s.cash_currency='ILS' order by s.sale_id limit 12")
+                 "and s.cash_currency='ILS' order by s.sale_id limit 40")
     tok_of = lambda sid: C1 if one('select cashier_id from sales where sale_id=?', sid) == one("select user_id from users where username='shini.cashier'") else C2
     for sid, iid, q, meth in multi[:6]:
         t = tok_of(sid)
@@ -273,7 +314,8 @@ try:
         for iid, q, rq in rows('select sale_item_id, quantity, returned_quantity from sale_items where sale_id=?', sid):
             if q - rq > 0: req('/returns', t, 'POST', {'saleId': sid, 'saleItemId': iid, 'quantity': q - rq, 'reason': 'Customer changed mind', 'requestKey': str(uuid.uuid4())})
     # the same request key 4 times at once
-    sid, iid, q, _ = multi[10]
+    used = {x[0] for x in multi[:10]}
+    sid, iid, q, _ = [x for x in multi[10:] if x[3] == 'CARD' and x[0] not in used][0]   # a CARD sale not returned above
     key = str(uuid.uuid4()); t = tok_of(sid)
     with ThreadPoolExecutor(4) as ex:
         dr = list(ex.map(lambda _: req('/returns', t, 'POST', {'saleId': sid, 'saleItemId': iid, 'quantity': 1, 'reason': 'Duplicate key test', 'requestKey': key}), range(4)))
@@ -282,6 +324,7 @@ try:
     invariants('D'); stock_check('D', initial)
 
     # ── E: historical exchange rate ───────────────────────────────────────────────────────────────────────
+    answers('D')
     print('--- E. USD sale keeps its own rate after the rate changes')
     s1 = req('/sales', C1, 'POST', {'items': [{'productId': prods[7], 'quantity': 2}], 'paymentMethod': 'CASH', 'cashCurrency': 'USD',
                                     'cashReceivedForeign': '20', 'appliedRateId': rate1['appliedRateId'], 'clientRequestId': 'deep-E-1'})[1]
@@ -295,6 +338,7 @@ try:
                                                      one('select converted_ils_minor from payment_fx where sale_id=?', s2['saleId'])), (7400, 7100))
 
     # ── F: suspended invoices ─────────────────────────────────────────────────────────────────────────────
+    answers('E')
     print('--- F. suspend 6, complete 3, cancel 3')
     q0 = one('select quantity from products where product_id=?', prods[3])
     susp = [req('/sales/suspended', C2, 'POST', {'items': [{'productId': prods[3], 'quantity': 2}]})[1]['saleId'] for _ in range(6)]
@@ -308,6 +352,7 @@ try:
     chk('F', 'stock reduced only for the 3 completed (6 units)', q0 - one('select quantity from products where product_id=?', prods[3]), 6)
 
     # ── H: isolation ──────────────────────────────────────────────────────────────────────────────────────
+    answers('F')
     print('--- H. store isolation')
     shini_sale = one("select sale_id from sales where client_request_id='deep-A-1'")
     shini_item = one('select sale_item_id from sale_items where sale_id=?', shini_sale)
@@ -319,6 +364,7 @@ try:
     chk('H', 'DB: no sale line mixes stores', one('select count(*) from sale_items i join sales s on s.sale_id=i.sale_id join products p on p.product_id=i.product_id where p.store_id<>s.store_id'), 0)
 
     # ── G: drawers ────────────────────────────────────────────────────────────────────────────────────────
+    answers('H')
     print('--- G. cash drawers: expected cash computed here = database = closing record')
     for tok, name in ((C1, 'cashier 1'), (C2, 'cashier 2')):
         sh = shifts[tok]
@@ -341,6 +387,7 @@ try:
             rows('select expected_cash_minor, counted_cash_minor, difference_minor from cash_shifts where shift_id=?', sh)[0], (mine, mine, 0))
 
     # ── I: kill -9 during concurrent checkouts ────────────────────────────────────────────────────────────
+    answers('G')
     print('--- I. kill -9 in the middle of 80 concurrent checkouts, restart, retry every id')
     req('/store/settings', SA, 'PUT', {'requireCashShift': False})
     ib = lambda i: {'items': [{'productId': prods[i % 12], 'quantity': 1 + i % 2}], 'paymentMethod': ['CARD', 'CASH', 'WALLET'][i % 3],
@@ -354,12 +401,13 @@ try:
     C1 = login('shini.cashier', 'Cashier-Pass-1')
     with ThreadPoolExecutor(8) as ex:
         retry = list(ex.map(lambda i: req('/sales', C1, 'POST', ib(i))[0], range(80)))
-    chk('I', 'every retried id answered 201', retry.count(201), 80)
+    chk('I', 'every retried id answered: 201 (new) or 200 (completed before the kill = the same sale)', retry.count(201) + retry.count(200), 80)
     chk('I', 'DB: exactly 80 sales for the 80 ids (none lost, none doubled)', one("select count(*) from sales where client_request_id like 'deep-I-%'"), 80)
     chk('I', 'PRAGMA integrity_check after kill -9', one('pragma integrity_check'), 'ok')
     invariants('I'); stock_check('I', initial)
 
     # ── J: backup and restore ─────────────────────────────────────────────────────────────────────────────
+    answers('I')
     print('--- J. backup while selling, restore with the restore tool into a new folder')
     SYS = login('sysadmin', 'Admin12345')
     stop = threading.Event()
@@ -384,7 +432,7 @@ try:
     # restore into a NEW folder: copy the live db there, restore the backup over it with the tool
     RW = tempfile.mkdtemp(prefix='clixsell-deepfin-restore.')
     target = os.path.join(RW, 'clixsell.db'); shutil.copy(DB, target)
-    rr = subprocess.run(['java', '-jar', JAR, 'restore', '--database', target, '--backup', bpath], capture_output=True, text=True, cwd=RW, timeout=300)
+    rr = subprocess.run(['java', '-jar', JAR, 'restore', '--database', target, '--backup', bpath, '--yes'], capture_output=True, text=True, cwd=RW, timeout=300)
     chk('J', f'restore tool exit 0 ({(rr.stdout + rr.stderr).strip().splitlines()[-1][:120] if (rr.stdout + rr.stderr).strip() else ""})', rr.returncode, 0)
     rdb = sqlite3.connect(f'file:{target}?mode=ro', uri=True)
     chk('J', 'restored database: integrity_check ok', rdb.execute('pragma integrity_check').fetchone()[0], 'ok')
@@ -393,12 +441,28 @@ try:
     chk('J', 'the previous database was kept by the tool (clixsell-before-restore-*.db)', any(f.startswith('clixsell-before-restore-') for f in os.listdir(RW)), True)
     shutil.rmtree(RW, ignore_errors=True)
 
+    answers('J')
+    # ── K: discount edge cases found by this check (product findings, see the results report) ─────────────
+    print('--- K. percent discount: the store maximum itself, and a retry of a percent-discount checkout')
+    kp = req('/products', SA, 'POST', {'name': 'Deep edge 12.34', 'barcode': '7295077777773', 'category': 'groceries', 'sellingPrice': 12.34,
+                                       'costPrice': 1, 'quantity': 100, 'minStock': 1, 'supplierName': 'Deep Supplier'})[1]['productId']
+    s10, b10 = req('/sales', C1, 'POST', {'items': [{'productId': kp, 'quantity': 1}], 'paymentMethod': 'CARD', 'discountType': 'PERCENT', 'discountValue': 10})
+    chk('K', 'PERCENT 10 (= the store maximum) on a 12.34 subtotal is accepted (1.234 -> 1.23)', (s10, ((b10 or {}).get('fieldErrors') or {}).get('discountValue')), (201, None))
+    sa, _ = req('/sales', C1, 'POST', {'items': [{'productId': kp, 'quantity': 1}], 'paymentMethod': 'CARD', 'discountType': 'AMOUNT', 'discountValue': 1.23})
+    chk('K', 'the same 1.23 as an AMOUNT discount is accepted', sa, 201)
+    kb = {'items': [{'productId': kp, 'quantity': 1}], 'paymentMethod': 'CARD', 'discountType': 'PERCENT', 'discountValue': 2, 'clientRequestId': 'deep-K-retry-1'}
+    k1, k2 = req('/sales', C1, 'POST', kb), req('/sales', C1, 'POST', kb)
+    chk('K', 'retry of a 2 % checkout on 12.34 (0.2468 -> 0.25) returns the same sale (200)',
+        (k1[0], k2[0], (k2[1] or {}).get('code'), (k1[1] or {}).get('saleId') == (k2[1] or {}).get('saleId')), (201, 200, None, True))
+    chk('K', 'DB: still one sale for that request id', one("select count(*) from sales where client_request_id='deep-K-retry-1'"), 1)
+    answers('K')
+
     # ── final ─────────────────────────────────────────────────────────────────────────────────────────────
     invariants('Z'); stock_check('Z', initial)
     lockerr = sum(1 for l in open(os.path.join(WORK, 'server.log'), errors='replace') if 'SQLITE_BUSY' in l or 'database is locked' in l)
     chk('Z', 'no SQLITE_BUSY / "database is locked" in the server log', lockerr, 0)
-    chk('Z', 'outbox: one sealed event chain, no gaps (sync_outbox prev links)',
-        one('select count(*) from sync_outbox o where o.prev_outbox_id is not null and not exists (select 1 from sync_outbox p where p.outbox_id=o.prev_outbox_id)'), 0)
+    chk('Z', 'outbox: one unbroken chain (prev_outbox_id = outbox_id - 1 for every event, V8)',
+        one('select count(*) from sync_outbox where prev_outbox_id <> outbox_id - 1'), 0)
     print(f'\nDEEP FINANCIAL CHECK PASS {R["pass"]} FAIL {R["fail"]}  (sales {one("select count(*) from sales where status=\'COMPLETED\'")}, '
           f'returns {one("select count(*) from returns")}, outbox {one("select count(*) from sync_outbox")})')
     for f in FAILS: print('  FAILED:', f)
