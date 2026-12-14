@@ -168,6 +168,7 @@ function Invoke-ServiceCheck([int]$TimeoutSeconds = 900) {
 
 function Install-Setup([string[]]$SetupArgs, [string]$Name) {
   $log = Join-Path $WorkDir "setup-$Name.log"
+  $script:SetupStartedAt = Get-Date
   $p = Start-Process -FilePath $Installer -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"") + $SetupArgs) -PassThru
   Wait-Setup $p "setup ($Name)" $log
 }
@@ -217,7 +218,16 @@ function Test-UpdaterRunsFrom([string]$VerDir) {
 }
 function Get-JournalPhase { $j = Join-Path $DataDir 'updates\journal.json'; if (Test-Path -LiteralPath $j) { "$((Get-Content -Raw $j | ConvertFrom-Json).phase)" } else { '' } }
 function Remove-CurrentLink { & cmd.exe /d /c rmdir (Join-Path $AppDir 'current') | Out-Null }
-function Get-SetupHelperLog { $f = Join-Path $DataDir 'logs\setup-latest.log'; if (Test-Path -LiteralPath $f) { Get-Content -Raw -LiteralPath $f } else { '' } }
+# All helper logs the LAST setup run wrote (Prepare, Install*, StartUpdater...): setup-latest.log is only a copy of
+# the last one, so a message of the Install step is not in it once StartUpdater has run.
+function Get-SetupHelperLog {
+  $dir = Join-Path $DataDir 'logs'
+  if (-not (Test-Path -LiteralPath $dir)) { return '' }
+  $since = if ($script:SetupStartedAt) { $script:SetupStartedAt.AddSeconds(-2) } else { [datetime]::MinValue }
+  $files = @(Get-ChildItem -LiteralPath $dir -Filter 'setup-*.log' -File | Where-Object { $_.Name -ne 'setup-latest.log' -and $_.LastWriteTime -ge $since } | Sort-Object LastWriteTime)
+  ($files | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName }) -join "`n"
+}
+function Clear-Feed { Get-ChildItem -LiteralPath $Feed -File | Remove-Item -Force; Note 'local TEST feed emptied (the updater service cannot install anything in the background)' }
 
 function Write-UpdaterConfig([string]$Path, [string]$Environment = 'test') {
   Write-Utf8 $Path (@{ environment = $Environment; channel = 'test'; feedUrl = "http://127.0.0.1:$FeedPort/"; checkIntervalHours = 6; initialDelaySeconds = 5; deferredRetryMinutes = 30 } | ConvertTo-Json)
@@ -357,6 +367,9 @@ try {
     Check (-not ($items | Where-Object { $_ -and $_.PSObject.Properties['name'] -and $_.name -eq 'E2E Blocked' })) 'nothing was saved while the gate was closed; reads still work'
     $g = Invoke-WebRequest -Method Post "$Api/system/update-gate" -Headers @{ 'X-ClixSell-Update-Token' = $token } -ContentType 'application/json' -Body '{"action":"open"}' -SkipHttpErrorCheck
     Check ($g.StatusCode -eq 200) 'update gate opens again'
+    # the setup runs below restart the updater service (first check 5 s later): with B still on the feed it would
+    # install B in the background and step 4 would find nothing to do. B is published again before step 4.
+    Clear-Feed
     Start-Sleep -Seconds 20
 
     # H-05: setup fails AFTER it stopped the server (a machine-wide variable the helper refuses) -> previous installation running again
@@ -391,6 +404,8 @@ try {
     Start-Sleep -Seconds 20
 
     # 4. success A -> B  (backups\update-<from>-to-<to>-<time>\clixsell.db + BACKUP.json)
+    Check ((Get-CurrentDir) -eq $DirA) 'still on A before step 4 (nothing was installed in the background)'
+    Publish $B 1
     $dbBefore = Sha (Join-Path $DataDir 'data\clixsell.db')
     $r = Invoke-ServiceCheck
     Must ($r -match 'INSTALLED') "update A -> B INSTALLED ($r)"
