@@ -169,7 +169,10 @@ public class SaleService {
         } catch (ValidationException e) {
             return false;
         }
-        if (discount.compareTo(Money.of(s.getDiscount())) != 0) return false;
+        // The invoice records the discount rounded half-up to agorot (Sale.calculateTotal → Money.round), so
+        // the request's discount is compared at that same precision: 2% of 12.34 = 0.2468 is recorded as 0.25.
+        // Any request whose recorded discount would differ by even one agora is still a different sale.
+        if (Money.cents(discount) != Money.cents(Money.of(s.getDiscount()))) return false;
         if (s.getPaymentMethod() == PaymentMethod.CHEQUE) {
             if (r.cheque() == null) return false;
             String[] c = cheques.numberAndBank(s.getStore().getStoreId(), s.getSaleId());

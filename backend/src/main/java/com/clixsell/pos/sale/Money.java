@@ -13,6 +13,11 @@ final class Money {
         return BigDecimal.valueOf(value);
     }
 
+    /** The amount in agorot, rounded half-up as every stored amount is (exact; no floating point). */
+    static long cents(BigDecimal value) {
+        return value.setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact();
+    }
+
     static double round(BigDecimal value) {
         return value.setScale(2, RoundingMode.HALF_UP).doubleValue();
     }

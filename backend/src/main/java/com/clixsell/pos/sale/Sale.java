@@ -203,9 +203,7 @@ public class Sale {
         subtotal = Money.round(sub);
 
         BigDecimal disc = discountAmount(Money.of(subtotal), discountType, discountValue);
-        BigDecimal maxDisc = Money.of(subtotal).multiply(Money.of(store.getMaxDiscountPercent()))
-                .divide(BigDecimal.valueOf(100));
-        if (disc.compareTo(maxDisc.setScale(2, java.math.RoundingMode.HALF_UP)) > 0) {
+        if (discountTooHigh(Money.of(subtotal), discountType, disc, store.getMaxDiscountPercent())) {
             throw new ValidationException(Map.of("discountValue",
                     "Discount cannot be more than " + trim(store.getMaxDiscountPercent()) + "% of the subtotal"));
         }
@@ -216,6 +214,20 @@ public class Sale {
         tax = Money.round(taxable.multiply(Money.of(taxRate)).divide(BigDecimal.valueOf(100)));
         total = Money.round(taxable.add(Money.of(tax)));
         updatedAt = now();
+    }
+
+    /**
+     * Whether a discount is above the store's maximum. Both sides are compared EXACTLY as calculated
+     * (BigDecimal, before rounding to agorot), so a percentage equal to the maximum is always accepted and
+     * one above it is always refused, even when both round to the same amount (10% of 12.34 = 1.234 is
+     * accepted; 10.001% = 1.2341 is refused). An amount discount is money the cashier typed: it may be at most
+     * the maximum rounded half-up to agorot, the same amount a maximum percentage records (the POS app
+     * offers the same limit).
+     */
+    static boolean discountTooHigh(BigDecimal subtotal, DiscountType type, BigDecimal discount, double maxPercent) {
+        BigDecimal max = subtotal.multiply(Money.of(maxPercent)).divide(BigDecimal.valueOf(100));
+        if (type == DiscountType.PERCENT) return discount.compareTo(max) > 0;
+        return discount.compareTo(max.setScale(2, java.math.RoundingMode.HALF_UP)) > 0;
     }
 
     static BigDecimal discountAmount(BigDecimal subtotal, DiscountType type, Double value) {
