@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'config/api_config.dart';
 import 'desktop/desktop_startup.dart';
+import 'mobile/mobile_app.dart';
 import 'models/app_user.dart';
 import 'screens/app_shell.dart';
 import 'screens/auth/login_page.dart';
@@ -25,6 +27,12 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   // The language chosen last time on this device (Settings → Language).
   final language = await LanguagePreference.load();
+  // Android: the mobile COMPANION of the desktop POS (scan and send to the desktop invoice), never
+  // the desktop dashboard. Windows and web are unchanged.
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    runApp(MobileApp(initialLocale: language));
+    return;
+  }
   // Native desktop app (Windows, P-A1): the server address comes from clixsell-client.json and the
   // start screen gets a working store server first. Web: null, unchanged (built-in API_BASE_URL).
   final desktop = await loadDesktopStartup(args, defaultServerUrl: ApiConfig.baseUrl);

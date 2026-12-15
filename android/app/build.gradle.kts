@@ -4,6 +4,12 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// DEMO / TEST build (graduation demo on an isolated private network): `-PclixsellDemo=true`
+// (flutter build apk --android-project-arg=clixsellDemo=true --dart-define=CLIXSELL_DEMO=true).
+// It gets its own application id (.demo), the label "ClixSell DEMO" and a network security config
+// that allows plain HTTP. Without it the APK is HTTPS only.
+val clixsellDemo = (project.findProperty("clixsellDemo") as String?) == "true"
+
 android {
     namespace = "com.clixsell.clixsell_pos"
     compileSdk = flutter.compileSdkVersion
@@ -29,12 +35,23 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["clixsellAppLabel"] = if (clixsellDemo) "ClixSell DEMO" else "ClixSell"
+        manifestPlaceholders["clixsellNetworkConfig"] =
+            if (clixsellDemo) "network_security_config_demo" else "network_security_config"
+        if (clixsellDemo) {
+            applicationIdSuffix = ".demo"
+            versionNameSuffix = "-demo"
+        }
     }
 
     buildTypes {
+        debug {
+            // Developer builds (flutter run): the demo network rules, like the DEMO build.
+            manifestPlaceholders["clixsellNetworkConfig"] = "network_security_config_demo"
+        }
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // TEST SIGNING ONLY: the Android debug key (no production key exists in this project;
+            // not for the Play Store or any commercial distribution).
             signingConfig = signingConfigs.getByName("debug")
         }
     }

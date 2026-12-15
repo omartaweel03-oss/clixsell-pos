@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 /// One code read by the live camera.
@@ -10,27 +9,27 @@ class ScannedCode {
   /// The decoded value, exactly as read (never changed here).
   final String value;
 
-  /// EAN_13, EAN_8, UPC_A, UPC_E or CODE_128 (the backend's names).
+  /// EAN_13, EAN_8, UPC_A, UPC_E, CODE_128 (the backend's names) or QR_CODE (pairing only).
   final String format;
 }
 
 /// Why the live camera is not showing.
 enum CameraProblem { permissionDenied, unavailable, error }
 
-/// The phone camera used by AI Product Identification (Phase 1): a live
-/// preview that reads retail barcodes on the device (Google ML Kit through
-/// mobile_scanner, no internet needed), and a product photo.
-///
-/// Only one camera session at a time: the scanner is stopped before the photo
-/// camera opens, and started again afterwards by the screen.
-abstract class ProductCamera {
+/// What the camera reads. Product barcodes and pairing codes never mix: the product scanner reads
+/// retail 1D symbologies only, the pairing scanner QR codes only.
+enum ScanMode { productBarcode, pairingQr }
+
+/// The phone camera (Android companion): a live preview that decodes on the device (Google ML Kit
+/// through mobile_scanner, bundled model, no internet needed). Reused from AI Product Identification
+/// Phase 1; taking product photos moves to the Gemini phase.
+abstract class ScannerCamera {
   /// True where this camera works: the Android app (not web / desktop).
   static bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  /// [overlay] (the scan frame) is drawn over the live picture only. When the
-  /// camera cannot be used, [onProblem]'s view is shown alone, with no
-  /// overlay on top of its text and buttons.
+  /// [overlay] (the scan frame) is drawn over the live picture only. When the camera cannot be used,
+  /// [onProblem]'s view is shown alone.
   Widget preview({
     required void Function(ScannedCode code) onCode,
     required Widget Function(BuildContext context, CameraProblem problem)
@@ -40,19 +39,12 @@ abstract class ProductCamera {
 
   Future<void> start();
   Future<void> stop();
-
-  /// Opens the camera for a product photo; null when the user cancelled.
-  Future<Uint8List?> takePhoto();
-
-  /// Android may end the app while the camera app is open; this returns that
-  /// photo when the app comes back, or null.
-  Future<Uint8List?> recoverPhoto();
-
+  Future<void> toggleTorch();
   Future<void> dispose();
 }
 
-/// Retail symbologies only: no QR codes or other 2D codes.
-const _retailFormats = <BarcodeFormat>[
+/// Retail symbologies only: EAN-13, EAN-8, UPC-A, UPC-E, Code 128.
+const retailFormats = <BarcodeFormat>[
   BarcodeFormat.ean13,
   BarcodeFormat.ean8,
   BarcodeFormat.upcA,
@@ -60,29 +52,33 @@ const _retailFormats = <BarcodeFormat>[
   BarcodeFormat.code128,
 ];
 
-String? _formatName(BarcodeFormat f) => switch (f) {
-  BarcodeFormat.ean13 => 'EAN_13',
-  BarcodeFormat.ean8 => 'EAN_8',
-  BarcodeFormat.upcA => 'UPC_A',
-  BarcodeFormat.upcE => 'UPC_E',
-  BarcodeFormat.code128 => 'CODE_128',
+/// The backend's name of a symbology read in [mode]; null = ignored in that mode.
+@visibleForTesting
+String? formatName(BarcodeFormat f, ScanMode mode) => switch ((mode, f)) {
+  (ScanMode.productBarcode, BarcodeFormat.ean13) => 'EAN_13',
+  (ScanMode.productBarcode, BarcodeFormat.ean8) => 'EAN_8',
+  (ScanMode.productBarcode, BarcodeFormat.upcA) => 'UPC_A',
+  (ScanMode.productBarcode, BarcodeFormat.upcE) => 'UPC_E',
+  (ScanMode.productBarcode, BarcodeFormat.code128) => 'CODE_128',
+  (ScanMode.pairingQr, BarcodeFormat.qrCode) => 'QR_CODE',
   _ => null,
 };
 
-/// The real camera: mobile_scanner 7 (CameraX + bundled ML Kit barcode model)
-/// and image_picker (the phone's camera app) for photos.
-class DeviceProductCamera implements ProductCamera {
-  DeviceProductCamera()
+/// The real camera: mobile_scanner 7 (CameraX + bundled ML Kit barcode model).
+class DeviceScannerCamera implements ScannerCamera {
+  DeviceScannerCamera(this.mode)
     : _scanner = MobileScannerController(
         autoStart: false,
-        formats: _retailFormats,
-        // The same code is reported once until another code is seen; the
-        // screen also ignores codes while a lookup is running.
+        formats: mode == ScanMode.pairingQr
+            ? const [BarcodeFormat.qrCode]
+            : retailFormats,
+        // The same code is reported once until another code is seen; the screen also ignores codes
+        // while a lookup is running.
         detectionSpeed: DetectionSpeed.noDuplicates,
       );
 
+  final ScanMode mode;
   final MobileScannerController _scanner;
-  final ImagePicker _picker = ImagePicker();
 
   @override
   Widget preview({
@@ -97,7 +93,7 @@ class DeviceProductCamera implements ProductCamera {
     onDetect: (capture) {
       for (final b in capture.barcodes) {
         final value = b.rawValue;
-        final format = _formatName(b.format);
+        final format = formatName(b.format, mode);
         if (value != null && value.isNotEmpty && format != null) {
           onCode(ScannedCode(value, format));
           return;
@@ -118,23 +114,7 @@ class DeviceProductCamera implements ProductCamera {
   Future<void> stop() => _scanner.stop();
 
   @override
-  Future<Uint8List?> takePhoto() async {
-    await _scanner.stop(); // one camera session at a time
-    final file = await _picker.pickImage(
-      source: ImageSource.camera,
-      maxWidth: 1600,
-      imageQuality: 85,
-      requestFullMetadata: false,
-    );
-    return file?.readAsBytes();
-  }
-
-  @override
-  Future<Uint8List?> recoverPhoto() async {
-    final lost = await _picker.retrieveLostData();
-    if (lost.isEmpty || lost.file == null) return null;
-    return lost.file!.readAsBytes();
-  }
+  Future<void> toggleTorch() => _scanner.toggleTorch();
 
   @override
   Future<void> dispose() => _scanner.dispose();

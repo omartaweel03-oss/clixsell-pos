@@ -1,5 +1,7 @@
 # ClixSell on Android: AI Product Identification, Phase 1
 
+> **Updated for the graduation Android integration.** The barcode lookup API and barcode rules below still apply. The phone screens changed: the phone no longer keeps its own sale and has no photo picker. It is a companion that pairs with a desktop POS and sends scanned products to that desktop's current invoice. See [docs/ANDROID_COMPANION.md](docs/ANDROID_COMPANION.md). Rows below that mention "Add to current sale" on the phone or taking a photo describe the earlier Phase 1 branch, not this build.
+
 Phase 1 identifies products by **barcode first, inventory first**:
 
 1. The phone camera reads the barcode. Google ML Kit runs on the phone, through `mobile_scanner`, and needs no internet.

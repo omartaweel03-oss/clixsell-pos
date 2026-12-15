@@ -1,14 +1,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- ClixSell: the app talks to the store's ClixSell backend (Spring Boot). -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- AI Product Identification (Phase 1): live barcode scanning and product photos. -->
+    <!-- Live barcode / pairing-code scanning on the device (ML Kit, no internet needed). -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <!-- The camera is not required to install the app (desktop-style tablets without one still work). -->
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <!-- Network: ${clixsellNetworkConfig} is network_security_config (HTTPS only, the production
+         build) or network_security_config_demo (the explicitly labelled DEMO / TEST build: plain HTTP
+         allowed; the app itself accepts it only for private network addresses). See android/README_ANDROID.md. -->
     <application
-        android:label="ClixSell"
+        android:label="${clixsellAppLabel}"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:networkSecurityConfig="@xml/${clixsellNetworkConfig}">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -43,10 +48,6 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
-        <!-- Android 11+: the product photo opens the phone's camera app (image_picker). -->
-        <intent>
-            <action android:name="android.media.action.IMAGE_CAPTURE"/>
-        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

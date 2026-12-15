@@ -1,0 +1,140 @@
+# ClixSell POS - Android companion APK (TEST/DEMO BUILD).
+# Builds the Android companion app from the pushed commit, runs analyze and all Flutter tests, verifies the
+# APK (permissions, network configuration, label, no secrets) and uploads it as a workflow ARTIFACT.
+# It never creates a GitHub Release, never publishes to any store and never uses a production signing key:
+# the APK is signed with a throw-away debug key generated on the runner (TEST SIGNING ONLY).
+name: Android APK (TEST/DEMO BUILD)
+
+on:
+  push:
+    branches:
+      - feature/graduation-android-integration   # graduation Android companion; builds and tests only
+  workflow_dispatch: {}
+
+permissions:
+  contents: read                          # read the code; nothing else
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_TAG: '3.47.9'
+  FLUTTER_COMMIT: 'c197ca5199e9ee5661e865596c9c07294dfab51c'   # git ls-remote flutter/flutter refs/tags/3.47.9
+
+jobs:
+  apk:
+    name: Analyze + tests + DEMO APK (test signing)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Java 17 (Android Gradle Plugin)
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00   # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Flutter ${{ env.FLUTTER_TAG }} (pinned commit)
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_TAG" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          head=$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)
+          [ "$head" = "$FLUTTER_COMMIT" ] || { echo "Flutter tag $FLUTTER_TAG is $head, expected $FLUTTER_COMMIT"; exit 1; }
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Android SDK packages (runner image SDK + sdkmanager)
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          sm="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sm" --licenses > /dev/null || true
+          "$sm" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          flutter config --no-analytics --android-sdk "$ANDROID_HOME"
+
+      - name: Dependencies (exactly as locked)
+        run: |
+          flutter --version
+          flutter pub get --enforce-lockfile
+
+      - name: flutter analyze
+        run: flutter analyze
+
+      - name: flutter test (all, incl. mobile companion and desktop pairing tests)
+        run: flutter test
+
+      - name: Build DEMO APK (release mode, test signing, local HTTP allowed on private networks only)
+        run: |
+          flutter build apk --release \
+            --android-project-arg=clixsellDemo=true \
+            --dart-define=CLIXSELL_DEMO=true \
+            --dart-define=CLIXSELL_BUILD=${GITHUB_SHA::12}
+
+      - name: Build production-configuration APK (HTTPS only) to prove the strict network config compiles
+        run: |
+          mkdir -p "$RUNNER_TEMP/demo"
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/demo/"
+          flutter build apk --release --dart-define=CLIXSELL_BUILD=${GITHUB_SHA::12}
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/strict-app-release.apk"
+          cp "$RUNNER_TEMP/demo/app-release.apk" build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Verify the APKs (manifest, permissions, network config, signing, no secrets)
+        run: |
+          set -euo pipefail
+          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          demo=build/app/outputs/flutter-apk/app-release.apk
+          strict="$RUNNER_TEMP/strict-app-release.apk"
+          "$aapt" dump badging "$demo" > demo-badging.txt
+          "$aapt" dump badging "$strict" > strict-badging.txt
+          cat demo-badging.txt | head -20
+          grep -q "package: name='com.clixsell.clixsell_pos.demo'" demo-badging.txt
+          grep -q "application-label:'ClixSell DEMO'" demo-badging.txt
+          grep -q "package: name='com.clixsell.clixsell_pos'" strict-badging.txt
+          grep -q "minSdkVersion:'24'" demo-badging.txt
+          perms=$(grep "^uses-permission:" demo-badging.txt | sed "s/.*name='\([^']*\)'.*/\1/" | sort)
+          echo "permissions:"; echo "$perms"
+          for p in $perms; do
+            case "$p" in
+              android.permission.INTERNET|android.permission.CAMERA|android.permission.ACCESS_NETWORK_STATE) ;;
+              com.clixsell.clixsell_pos*.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION) ;;
+              *) echo "unexpected permission $p"; exit 1 ;;
+            esac
+          done
+          "$aapt" dump xmltree "$demo" --file AndroidManifest.xml > demo-manifest.txt
+          "$aapt" dump xmltree "$strict" --file AndroidManifest.xml > strict-manifest.txt
+          grep -q "allowBackup.*=false" demo-manifest.txt
+          grep -q "networkSecurityConfig" demo-manifest.txt
+          grep -q "networkSecurityConfig" strict-manifest.txt
+          if grep -q "usesCleartextTraffic" strict-manifest.txt; then echo "strict APK must not set usesCleartextTraffic"; exit 1; fi
+          "$aapt" dump xmltree "$strict" --file res/xml/network_security_config.xml | tee strict-net.txt
+          grep -q "cleartextTrafficPermitted.*=false" strict-net.txt
+          "$apksigner" verify --print-certs "$demo" | tee demo-cert.txt
+          grep -q "CN=Android Debug" demo-cert.txt   # TEST SIGNING ONLY (throw-away debug key from this runner)
+          # no secrets inside the APK
+          unzip -o -q "$demo" -d apk-unpacked
+          if grep -rIl -E "AIza[0-9A-Za-z_-]{35}|BEGIN (RSA |EC )?PRIVATE KEY|GEMINI_API_KEY=|sk-[A-Za-z0-9]{32}" apk-unpacked; then
+            echo "possible secret found in the APK"; exit 1
+          fi
+          sha256sum "$demo" | tee ClixSell_Android_DEMO.apk.sha256
+          stat -c 'size %s bytes' "$demo"
+          mkdir -p dist
+          cp "$demo" dist/ClixSell_Android_DEMO_TEST.apk
+          (cd dist && sha256sum ClixSell_Android_DEMO_TEST.apk > ClixSell_Android_DEMO_TEST.apk.sha256)
+          cat > dist/README_TEST_BUILD.txt <<EOF
+          ClixSell POS Android companion - TEST/DEMO BUILD
+          commit: ${GITHUB_SHA}
+          Signed with a throw-away DEBUG key (test signing only). Not for production, not for any store.
+          DEMO: plain HTTP is allowed only to private-network (LAN) server addresses; production builds use HTTPS only.
+          Android 7.0 (API 24) or newer.
+          EOF
+
+      - name: Upload APK artifact (no GitHub Release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: ClixSell_Android_DEMO_TEST_APK
+          path: dist/
+          retention-days: 30
+          if-no-files-found: error

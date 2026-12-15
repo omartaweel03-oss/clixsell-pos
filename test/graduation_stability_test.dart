@@ -224,6 +224,7 @@ void main() {
       expect(on, contains('- feature/graduation-stability-fixes'));
       expect(on, contains('- feature/graduation-desktop-final'));
       expect(on, contains('- feature/graduation-windows-real-fixes'));
+      expect(on, contains('- feature/graduation-android-integration'));
       expect(on, isNot(contains('- main')));
     },
   );

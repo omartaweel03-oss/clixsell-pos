@@ -12,6 +12,7 @@ on:
       - feature/graduation-stability-fixes   # graduation stabilization (update recovery, setup safety); builds and tests only
       - feature/graduation-desktop-final     # final graduation desktop integration (stability + verification + BUG-1/BUG-2); builds and tests only
       - feature/graduation-windows-real-fixes  # fixes from the real Windows 11 test (C++ runtime, start-up readiness); builds and tests only
+      - feature/graduation-android-integration  # Android companion + desktop POS link; Windows builds and tests only (APK: android-apk.yml)
   workflow_dispatch: {}                   # manual runs (the button appears once this file is on the default branch)
 
 permissions:

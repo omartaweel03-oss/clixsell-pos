@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DEMO / TEST build only ("ClixSell DEMO", application id ...demo): plain HTTP is allowed so the
+     phone can reach the ClixSell server on an ISOLATED PRIVATE NETWORK (e.g. http://192.168.1.20:8080).
+     Android cannot limit cleartext to IP ranges, so the app itself refuses plain HTTP to anything but
+     private addresses (lib/mobile/mobile_config.dart). Never use this build on a public network. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
