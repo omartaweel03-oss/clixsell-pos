@@ -192,6 +192,7 @@ class PosLinkStrings {
   String get quantity => _t('Quantity', 'الكمية');
   String get pieces => _t('Pieces', 'قطع');
   String get sendToDesktop => _t('Send to desktop invoice', 'إرسال إلى فاتورة نقطة البيع');
+  String get sendToNewInvoice => _t('Send to the new invoice', 'إرسال إلى الفاتورة الجديدة');
   String get sending => _t('Sending…', 'جاري الإرسال…');
   String get waitingForDesktop => _t('Waiting for the desktop…', 'بانتظار نقطة البيع…');
   String addedToInvoice(String name, int q) =>

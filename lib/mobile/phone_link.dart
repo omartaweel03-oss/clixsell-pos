@@ -31,10 +31,13 @@ enum SendKind {
 }
 
 class SendResult {
-  const SendResult(this.kind, {this.code, this.clientItemId});
+  const SendResult(this.kind, {this.code, this.clientItemId, this.cartId});
 
   final SendKind kind;
   final String? code;
+
+  /// The desktop invoice this send was bound to (null when nothing was sent).
+  final String? cartId;
 
   /// The id this product was sent with: a retry with the same id can never add it twice.
   final String? clientItemId;
@@ -43,8 +46,8 @@ class SendResult {
 /// The phone side of the Mobile ↔ Desktop link (Android companion).
 ///
 /// Pairs with the desktop POS of the same account by its QR code, keeps the desktop's state fresh (open
-/// invoice id, accepting, online) and sends confirmed products to exactly the invoice that was open
-/// when the cashier pressed Send. Network retries reuse the same client item id, so a product is never
+/// invoice id, accepting, online) and sends confirmed products to exactly the invoice the cashier
+/// confirmed them for ([send]'s `cartId`, taken when the confirmation screen opened). Network retries reuse the same client item id, so a product is never
 /// added twice; when the desktop does not confirm, the cashier is told to check the desktop instead of
 /// being told it failed.
 class PhoneLink extends ChangeNotifier {
@@ -134,12 +137,15 @@ class PhoneLink extends ChangeNotifier {
     }
   }
 
-  /// Sends [quantity] of [product] to the invoice open on the desktop now. Pass [clientItemId] to
-  /// retry the same send (never added twice).
+  /// Sends [quantity] of [product] to the desktop invoice [cartId] (the invoice that was open when the
+  /// cashier opened the confirmation; null = the invoice open now). If the desktop has moved to another
+  /// invoice since, nothing is sent: the result is STALE_CART and the item is never redirected. Pass
+  /// [clientItemId] to retry the same send (never added twice).
   Future<SendResult> send(
     Product product,
     int quantity, {
     String? clientItemId,
+    String? cartId,
   }) async {
     if (!isConnected || _state == null) {
       return const SendResult(SendKind.notPaired);
@@ -149,12 +155,25 @@ class PhoneLink extends ChangeNotifier {
     if (!isConnected || s == null) {
       return const SendResult(SendKind.connectionLost);
     }
-    if (!s.desktopOnline) {
-      return const SendResult(SendKind.rejected, code: 'DESKTOP_OFFLINE');
+    // A retry of an unconfirmed item goes straight to the server, which answers from the item it
+    // already has (it may have been added): local "busy" or "changed" guesses could hide that.
+    final retry = clientItemId != null && cartId != null;
+    if (!retry) {
+      if (!s.desktopOnline) {
+        return const SendResult(SendKind.rejected, code: 'DESKTOP_OFFLINE');
+      }
+      if (!s.accepting || s.cartId == null) {
+        return const SendResult(SendKind.rejected, code: 'CART_BUSY');
+      }
+      if (cartId != null && cartId != s.cartId) {
+        return SendResult(
+          SendKind.rejected,
+          code: 'STALE_CART',
+          cartId: cartId,
+        );
+      }
     }
-    if (!s.accepting || s.cartId == null) {
-      return const SendResult(SendKind.rejected, code: 'CART_BUSY');
-    }
+    final cart = retry ? cartId : s.cartId!;
     final id = clientItemId ?? 'm-${newClientId()}';
     // 1. queue it (network failures: the SAME id again; the server keeps one item per id)
     TransferView? view;
@@ -163,20 +182,33 @@ class PhoneLink extends ChangeNotifier {
         view = await api.send(
           pairingId: s.pairingId,
           clientItemId: id,
-          cartId: s.cartId!,
+          cartId: cart,
           productId: product.id,
           quantity: quantity,
         );
       } on ApiException catch (e) {
         if (e.code == 'LINK_CLOSED' || e.code == 'PAIRING_NOT_FOUND') {
           _closed(e.code == 'PAIRING_NOT_FOUND' ? 'SERVER_RESTARTED' : null);
-          return SendResult(SendKind.connectionLost, clientItemId: id);
+          return SendResult(
+            SendKind.connectionLost,
+            clientItemId: id,
+            cartId: cart,
+          );
         }
         if (!e.isNetworkError) {
-          return SendResult(SendKind.rejected, code: e.code, clientItemId: id);
+          return SendResult(
+            SendKind.rejected,
+            code: e.code,
+            clientItemId: id,
+            cartId: cart,
+          );
         }
         if (attempt == 2) {
-          return SendResult(SendKind.unconfirmed, clientItemId: id);
+          return SendResult(
+            SendKind.unconfirmed,
+            clientItemId: id,
+            cartId: cart,
+          );
         }
         await Future<void>.delayed(statusEvery);
       }
@@ -187,11 +219,16 @@ class PhoneLink extends ChangeNotifier {
       final v = view!;
       if (v.done) {
         return v.outcome == 'ADDED'
-            ? SendResult(SendKind.added, clientItemId: id)
-            : SendResult(SendKind.refused, code: v.outcome, clientItemId: id);
+            ? SendResult(SendKind.added, clientItemId: id, cartId: cart)
+            : SendResult(
+                SendKind.refused,
+                code: v.outcome,
+                clientItemId: id,
+                cartId: cart,
+              );
       }
       if (DateTime.now().isAfter(until) || _disposed) {
-        return SendResult(SendKind.unconfirmed, clientItemId: id);
+        return SendResult(SendKind.unconfirmed, clientItemId: id, cartId: cart);
       }
       await Future<void>.delayed(statusEvery);
       try {
@@ -199,7 +236,11 @@ class PhoneLink extends ChangeNotifier {
       } on ApiException catch (e) {
         if (e.code == 'PAIRING_NOT_FOUND') {
           _closed('SERVER_RESTARTED');
-          return SendResult(SendKind.connectionLost, clientItemId: id);
+          return SendResult(
+            SendKind.connectionLost,
+            clientItemId: id,
+            cartId: cart,
+          );
         }
         // network: keep the last view and try again until the time is up
       }

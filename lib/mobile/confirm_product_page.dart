@@ -29,6 +29,17 @@ class _ConfirmProductPageState extends State<ConfirmProductPage> {
   bool _sending = false;
   SendResult? _result;
 
+  /// The desktop invoice this product is confirmed for: the one open when this screen opened (or, if
+  /// the phone was not paired then, at the first send). A send never goes to another invoice; after
+  /// "invoice changed" the cashier must explicitly choose "Send to the new invoice".
+  String? _boundCart;
+
+  @override
+  void initState() {
+    super.initState();
+    _boundCart = widget.link.isConnected ? widget.link.state?.cartId : null;
+  }
+
   int get _max => widget.product.quantity.clamp(1, 99);
 
   Future<void> _send({String? sameId}) async {
@@ -40,11 +51,18 @@ class _ConfirmProductPageState extends State<ConfirmProductPage> {
       widget.product,
       _quantity,
       clientItemId: sameId,
+      cartId: _boundCart,
     );
     if (!mounted) return;
     setState(() {
       _sending = false;
       _result = r;
+      if (_isStale(r)) {
+        // the invoice changed: unbind, so only an explicit "Send to the new invoice" press sends again
+        _boundCart = null;
+      } else {
+        _boundCart ??= r.cartId;
+      }
     });
   }
 
@@ -173,7 +191,13 @@ class _ConfirmProductPageState extends State<ConfirmProductPage> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.send_rounded),
-                label: Text(_sending ? t.waitingForDesktop : t.sendToDesktop),
+                label: Text(
+                  _sending
+                      ? t.waitingForDesktop
+                      : _isStale(r)
+                      ? t.sendToNewInvoice
+                      : t.sendToDesktop,
+                ),
               ),
             if (done || r != null) ...[
               const SizedBox(height: AppSpacing.sm),
@@ -189,9 +213,14 @@ class _ConfirmProductPageState extends State<ConfirmProductPage> {
     );
   }
 
-  /// A retry after "not confirmed" or a lost connection resends the SAME item (never added twice).
-  /// After a definite refusal (stale invoice, busy, stock) the next send is a new item for the
-  /// invoice open then.
+  /// A retry after "not confirmed" resends the SAME item to the SAME invoice (never added twice).
+  /// After a definite refusal the next send is a new item; after "invoice changed" it goes to the new
+  /// invoice only because the cashier pressed "Send to the new invoice".
+  static bool _isStale(SendResult? r) =>
+      r != null &&
+      r.code == 'STALE_CART' &&
+      (r.kind == SendKind.refused || r.kind == SendKind.rejected);
+
   String? _retryId(SendResult? r) =>
       r != null && (r.kind == SendKind.unconfirmed) ? r.clientItemId : null;
 }

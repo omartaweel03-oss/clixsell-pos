@@ -621,6 +621,34 @@ void main() {
     );
 
     testWidgets(
+      'the product stays bound to the invoice it was confirmed for: a changed invoice is refused, '
+      'and only "Send to the new invoice" sends it to the new one',
+      (tester) async {
+        final server = FakeMobileServer();
+        final cams = _Cams();
+        await _start(tester, server, cams);
+        await _login(tester);
+        await _pair(tester, cams);
+        final first = server.cartId;
+        await _scanMilk(tester, cams);
+        // the desktop completed the sale while the confirmation screen was open
+        server.cartId = 'cart-00000000-0000-4000-8000-000000000002';
+        await _send(tester);
+        expect(find.textContaining('desktop invoice changed'), findsOneWidget);
+        expect(
+          server.transfers,
+          isEmpty,
+          reason: 'never redirected to the new invoice',
+        );
+        expect(find.text('Send to the new invoice'), findsOneWidget);
+        await _send(tester);
+        expect(find.byKey(const Key('sendResult-added')), findsOneWidget);
+        expect(server.transfers.single['cartId'], server.cartId);
+        expect(server.transfers.single['cartId'], isNot(first));
+      },
+    );
+
+    testWidgets(
       'no answer from the desktop: "check the desktop", and a retry reuses the SAME item id',
       (tester) async {
         final server = FakeMobileServer()..desktopOutcome = null;
