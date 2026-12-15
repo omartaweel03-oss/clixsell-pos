@@ -26,6 +26,9 @@ import 'cheque_payment_dialog.dart';
 import 'pos_dialogs.dart';
 import 'pos_resume.dart';
 import 'pos_widgets.dart';
+import 'connect_mobile_dialog.dart';
+import '../../l10n/pos_link_strings.dart';
+import '../../state/desktop_pos_link.dart';
 
 /// Cashier Dashboard / POS screen (report Figure 3.2).
 ///
@@ -100,6 +103,31 @@ class _PosPageState extends State<PosPage> {
     if (health != null) _connection = ConnectionMonitor(health)..start();
   }
 
+  /// The Mobile ↔ Desktop link of this login (null in tests and where none is provided).
+  DesktopPosLink? _link;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final link = DesktopPosLinkScope.maybeOf(context);
+    if (!identical(link, _link)) {
+      if (_link?.onItem == _onPhoneItem) _link?.onItem = null;
+      _link = link;
+      link?.onItem = _onPhoneItem;
+    }
+  }
+
+  /// A product the paired phone sent: the cashier sees what happened to it.
+  void _onPhoneItem(PhoneItemEvent e) {
+    if (!mounted) return;
+    final t = PosLinkStrings.of(context);
+    if (e.outcome == PhoneItemOutcome.added) {
+      _toast(t.fromPhoneAdded(e.productName, e.quantity));
+    } else {
+      _toast(t.fromPhoneRefused(e.productName, t.outcome(e.outcome.wire)), error: true);
+    }
+  }
+
   /// A pending checkout locks the invoice: tells the cashier and returns true.
   bool _lockedByCheckout() {
     if (!PosCartScope.read(context).isLocked) return false;
@@ -165,6 +193,7 @@ class _PosPageState extends State<PosPage> {
 
   @override
   void dispose() {
+    if (_link?.onItem == _onPhoneItem) _link?.onItem = null;
     _connection?.dispose();
     _search.dispose();
     _searchFocus.dispose();
@@ -291,7 +320,17 @@ class _PosPageState extends State<PosPage> {
     );
   }
 
+  /// Asks before clearing the invoice: no phone item may arrive while the question is open.
   Future<void> _clearAll() async {
+    final release = PosCartScope.read(context).holdPhoneItems();
+    try {
+      await _clearAllHeld();
+    } finally {
+      release();
+    }
+  }
+
+  Future<void> _clearAllHeld() async {
     final s = AppStrings.of(context);
     final cart = PosCartScope.read(context);
     if (_lockedByCheckout()) return;
@@ -309,7 +348,18 @@ class _PosPageState extends State<PosPage> {
 
   bool _askingCash = false;
 
+  /// While the payment is taken (dialog open, request on its way) nothing from the paired phone may
+  /// change the invoice: the amount shown and the body sent must stay the invoice that is paid.
   Future<void> _complete() async {
+    final release = PosCartScope.read(context).holdPhoneItems();
+    try {
+      await _completeHeld();
+    } finally {
+      release();
+    }
+  }
+
+  Future<void> _completeHeld() async {
     final s = AppStrings.of(context);
     final cart = PosCartScope.read(context);
     if (_busy || _askingCash) return;
@@ -444,7 +494,17 @@ class _PosPageState extends State<PosPage> {
     if (ok) cart.discardUncertainCheckout();
   }
 
+  /// The invoice sent to be suspended is cleared afterwards: no phone item may arrive in between.
   Future<void> _suspend() async {
+    final release = PosCartScope.read(context).holdPhoneItems();
+    try {
+      await _suspendHeld();
+    } finally {
+      release();
+    }
+  }
+
+  Future<void> _suspendHeld() async {
     final s = AppStrings.of(context);
     final cart = PosCartScope.read(context);
     if (_lockedByCheckout()) return;
@@ -483,7 +543,17 @@ class _PosPageState extends State<PosPage> {
     _toast(resumedMessage(s, sale, missing));
   }
 
+  /// Asks before clearing the invoice: no phone item may arrive while the question is open.
   Future<void> _newInvoice() async {
+    final release = PosCartScope.read(context).holdPhoneItems();
+    try {
+      await _newInvoiceHeld();
+    } finally {
+      release();
+    }
+  }
+
+  Future<void> _newInvoiceHeld() async {
     final s = AppStrings.of(context);
     final cart = PosCartScope.read(context);
     if (_lockedByCheckout()) return;
@@ -501,7 +571,17 @@ class _PosPageState extends State<PosPage> {
     _searchFocus.requestFocus();
   }
 
+  /// Asks before clearing the invoice: no phone item may arrive while the question is open.
   Future<void> _cancel() async {
+    final release = PosCartScope.read(context).holdPhoneItems();
+    try {
+      await _cancelHeld();
+    } finally {
+      release();
+    }
+  }
+
+  Future<void> _cancelHeld() async {
     final s = AppStrings.of(context);
     final cart = PosCartScope.read(context);
     if (_lockedByCheckout()) return;
@@ -615,6 +695,7 @@ class _PosPageState extends State<PosPage> {
           onChanged: () => setState(() {}),
           onSubmitted: _onSearchSubmitted,
           onSuspended: _openSuspended,
+          mobile: _link == null ? null : MobileLinkButton(link: _link!),
         );
 
         // Figure 3.2 at every size: summary | invoice | products. On narrow
@@ -690,7 +771,11 @@ class _PosHeader extends StatelessWidget {
     required this.onChanged,
     required this.onSubmitted,
     required this.onSuspended,
+    this.mobile,
   });
+
+  /// "Connect Mobile Device" (Android companion); null = not shown.
+  final Widget? mobile;
 
   final TextEditingController search;
   final FocusNode focus;
@@ -779,6 +864,7 @@ class _PosHeader extends StatelessWidget {
                   Expanded(child: searchField),
                   const SizedBox(width: AppSpacing.sm),
                   suspended,
+                  if (mobile != null) ...[const SizedBox(width: AppSpacing.sm), mobile!],
                 ],
               ),
             ],
@@ -796,6 +882,7 @@ class _PosHeader extends StatelessWidget {
             ),
             const SizedBox(width: AppSpacing.md),
             suspended,
+            if (mobile != null) ...[const SizedBox(width: AppSpacing.sm), mobile!],
             const SizedBox(width: AppSpacing.md),
             Flexible(flex: 2, child: date),
           ],

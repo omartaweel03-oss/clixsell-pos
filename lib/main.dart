@@ -14,6 +14,10 @@ import 'state/language_preference.dart';
 import 'services/sales_api_client.dart';
 import 'state/cart_storage.dart';
 import 'state/pos_cart.dart';
+import 'state/desktop_pos_link.dart';
+import 'services/pos_link_client.dart';
+import 'services/package_api_client.dart';
+import 'screens/pos/connect_mobile_dialog.dart';
 import 'state/product_store.dart';
 import 'theme/app_theme.dart';
 
@@ -160,6 +164,9 @@ class _LoggedInState extends State<_LoggedIn> {
   /// The cashier's current POS invoice; kept while switching pages.
   PosCart? _cart;
 
+  /// Mobile ↔ Desktop POS link (Android companion): lives as long as the login, ends at logout.
+  DesktopPosLink? _link;
+
   @override
   void initState() {
     super.initState();
@@ -173,6 +180,27 @@ class _LoggedInState extends State<_LoggedIn> {
           storeId: widget.user.storeId,
           userId: widget.user.userId,
         ),
+      );
+      final http = widget.session.http;
+      final productApi = ProductApiClient(http);
+      final packageApi = PackageApiClient(http);
+      _link = DesktopPosLink(
+        api: PosLinkClient(http),
+        cart: _cart!,
+        loadProduct: (id) async {
+          try {
+            return await productApi.fetchProduct(id);
+          } on ApiException catch (e) {
+            if (e.isNotFound) return null;
+            rethrow;
+          }
+        },
+        loadPackage: (id) async {
+          for (final p in await packageApi.list()) {
+            if (p.packageId == id) return p;
+          }
+          return null;
+        },
       );
       _loadProductsAndRestoreCart();
       _loadStoreSettings();
@@ -212,6 +240,7 @@ class _LoggedInState extends State<_LoggedIn> {
 
   @override
   void dispose() {
+    _link?.dispose();
     _cart?.dispose();
     _products?.dispose();
     super.dispose();
@@ -231,7 +260,10 @@ class _LoggedInState extends State<_LoggedIn> {
         ? shell
         : ProductStoreScope(
             store: products,
-            child: PosCartScope(cart: _cart!, child: shell),
+            child: PosCartScope(
+              cart: _cart!,
+              child: DesktopPosLinkScope(link: _link!, child: shell),
+            ),
           );
   }
 }

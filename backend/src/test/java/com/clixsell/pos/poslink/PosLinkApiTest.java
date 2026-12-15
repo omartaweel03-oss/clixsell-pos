@@ -397,6 +397,19 @@ class PosLinkApiTest extends ApiTestBase {
     }
 
     @Test
+    void anItemDeliveredBeforeTheInvoiceChangedIsNeverReportedStaleOrRedelivered() throws Exception {
+        String id = linked();
+        send(phone, id, item(1), CART_A, milk, null, 1);
+        assertThat(poll(shini.cashierToken(), id, CART_A, true).body().get("items")).hasSize(1);
+        // the desktop added it, its ack is not through yet, and the sale was completed (new invoice)
+        assertThat(poll(shini.cashierToken(), id, CART_B, true).body().get("items")).isEmpty();
+        assertThat(status(phone, id, item(1)).body().get("status").asText()).isEqualTo("DELIVERING");
+        // the desktop's retried acknowledgement settles it with the real outcome
+        ack(shini.cashierToken(), id, item(1), "ADDED");
+        assertThat(status(phone, id, item(1)).body().get("outcome").asText()).isEqualTo("ADDED");
+    }
+
+    @Test
     void nothingIsAcceptedWhileTheDesktopTakesAPayment() throws Exception {
         String id = linked();
         send(phone, id, item(1), CART_A, milk, null, 1);

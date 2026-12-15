@@ -144,7 +144,10 @@ public class PosLinkService {
             for (Transfer t : l.transfers.values()) {
                 if (t.outcome != null) continue;
                 if (!t.cartId.equals(cartId)) {
-                    finish(t, Outcome.STALE_CART);
+                    // Never handed over: refused. Handed over but not acknowledged: the desktop MAY have
+                    // added it before the invoice changed, so it stays unsettled (UNCONFIRMED) until the
+                    // desktop's acknowledgement arrives; it is never delivered to the new invoice.
+                    if (t.firstDeliveredAt == null) finish(t, Outcome.STALE_CART);
                 } else if (!l.accepting) {
                     if (t.firstDeliveredAt == null) finish(t, Outcome.CART_BUSY);
                 } else {

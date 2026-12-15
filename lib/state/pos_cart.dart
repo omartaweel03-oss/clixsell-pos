@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../models/product.dart';
 import '../models/product_package.dart';
 import '../models/sale.dart';
+import '../services/purchase_api_client.dart' show newClientId;
 import '../services/sales_api_client.dart';
 import 'cart_storage.dart';
 
@@ -39,6 +40,32 @@ int _cents(double value) => (value * 100).round();
 
 /// Why an item could not be added. [locked]: a checkout is being sent or its outcome is not known yet.
 enum AddResult { added, outOfStock, stockLimit, locked }
+
+/// The desktop's result for one product sent from the paired phone (Android companion). The names
+/// are the backend's (`PosLinkService.Outcome`).
+enum PhoneItemOutcome {
+  added('ADDED'),
+  stockLimit('STOCK_LIMIT'),
+  outOfStock('OUT_OF_STOCK'),
+  staleCart('STALE_CART'),
+  cartBusy('CART_BUSY'),
+  notFound('NOT_FOUND'),
+  packageInvalid('PACKAGE_INVALID');
+
+  const PhoneItemOutcome(this.wire);
+  final String wire;
+
+  static PhoneItemOutcome? fromWire(Object? w) {
+    for (final o in values) {
+      if (o.wire == w) return o;
+    }
+    return null;
+  }
+}
+
+/// A new invoice id (cart generation): every new invoice gets a fresh one, so an item the phone meant
+/// for an earlier invoice can never land on a later one.
+String newCartId() => 'cart-${newClientId()}';
 
 /// A checkout that was sent (Offline & Sync M1): its request id and the EXACT body sent. While it
 /// exists the invoice cannot change. [uncertain]: no answer came back (network error, timeout, page
@@ -87,6 +114,96 @@ class PosCart extends ChangeNotifier {
   final List<CartLine> _lines = [];
 
   PendingCheckout? _pending;
+
+  // ── Invoice id for the paired phone (Android companion) ─────────────────
+
+  String _cartId = newCartId();
+
+  /// The id of THIS invoice. A new id for every new invoice: completed, cancelled (cleared),
+  /// suspended (reset), a suspended invoice resumed, an uncertain checkout discarded. The same id after
+  /// an app restart restores the same unfinished invoice.
+  String get cartId => _cartId;
+
+  /// Phone items already handled for this invoice: client item id → outcome. A second delivery of the
+  /// same item (lost acknowledgement) returns the first outcome and adds nothing. Bounded.
+  final Map<String, PhoneItemOutcome> _phoneItems = {};
+  static const _maxPhoneItems = 200;
+
+  int _phoneHolds = 0;
+
+  /// True when an item from the phone may be added now: no checkout in flight or uncertain, and no
+  /// payment dialog / suspend request open ([holdPhoneItems]).
+  bool get acceptsPhoneItems => !isLocked && _phoneHolds == 0;
+
+  /// Stops phone items from being added (payment dialog, suspend request); call the returned function
+  /// to release. Releasing twice is harmless.
+  VoidCallback holdPhoneItems() {
+    _phoneHolds++;
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      _phoneHolds--;
+    };
+  }
+
+  /// The outcome already recorded for a phone item on this invoice, or null.
+  PhoneItemOutcome? phoneItemOutcome(String clientItemId) => _phoneItems[clientItemId];
+
+  void _newInvoiceId() {
+    _cartId = newCartId();
+    _phoneItems.clear();
+  }
+
+  /// Adds [quantity] of a product sent from the paired phone to THIS invoice, with the same stock rules
+  /// as the POS buttons (pieces of all lines of the product never above its stock), all or nothing.
+  /// Prices are never taken from the phone: the line uses [product] as loaded from the backend, and the
+  /// backend recalculates every price at checkout. Nothing is added when [cartId] is not this invoice,
+  /// while [acceptsPhoneItems] is false, or when [clientItemId] was handled already (its first outcome
+  /// is returned).
+  PhoneItemOutcome applyPhoneItem({
+    required String clientItemId,
+    required String cartId,
+    required Product? product,
+    required int quantity,
+    int? packageId,
+    ProductPackage? package,
+  }) {
+    final seen = _phoneItems[clientItemId];
+    if (seen != null) return seen;
+    if (cartId != _cartId) return PhoneItemOutcome.staleCart;
+    if (!acceptsPhoneItems) return PhoneItemOutcome.cartBusy;
+    PhoneItemOutcome outcome;
+    if (product == null) {
+      outcome = PhoneItemOutcome.notFound;
+    } else if (packageId != null &&
+        (package == null || !package.active || package.packageId != packageId || package.productId != product.id)) {
+      outcome = PhoneItemOutcome.packageInvalid;
+    } else if (quantity < 1 || quantity > 99) {
+      outcome = PhoneItemOutcome.stockLimit;
+    } else if (product.quantity <= 0) {
+      outcome = PhoneItemOutcome.outOfStock;
+    } else {
+      final pkg = packageId == null ? null : package;
+      final units = (pkg?.unitsPerPackage ?? 1) * quantity;
+      if (piecesOf(product.id) + units > product.quantity) {
+        outcome = PhoneItemOutcome.stockLimit;
+      } else {
+        final line = lineFor(CartLine.keyFor(product.id, pkg));
+        if (line == null) {
+          _lines.add(CartLine(product, quantity, package: pkg));
+        } else {
+          line.product = product;
+          line.quantity += quantity;
+        }
+        outcome = PhoneItemOutcome.added;
+      }
+    }
+    if (_phoneItems.length >= _maxPhoneItems) _phoneItems.remove(_phoneItems.keys.first);
+    _phoneItems[clientItemId] = outcome;
+    notifyListeners(); // also stores the handled id with the invoice
+    return outcome;
+  }
 
   /// The checkout being sent, or whose outcome is not known; null when none.
   PendingCheckout? get pendingCheckout => _pending;
@@ -263,6 +380,7 @@ class PosCart extends ChangeNotifier {
     if (isLocked) return;
     _lines.clear();
     _discountValue = 0;
+    _newInvoiceId(); // a cancelled invoice: items the phone meant for it are refused
     notifyListeners();
   }
 
@@ -274,6 +392,7 @@ class PosCart extends ChangeNotifier {
   }
 
   void _clear() {
+    _newInvoiceId();
     _pending = null;
     _lines.clear();
     _discountValue = 0;
@@ -357,6 +476,7 @@ class PosCart extends ChangeNotifier {
     _savedLines = {for (final l in _lines) l.key: l.quantity};
     _savedDiscountType = _discountType;
     _savedDiscountValue = _discountValue;
+    _newInvoiceId(); // the resumed invoice is another invoice than the one open before
     notifyListeners();
     return missing;
   }
@@ -446,6 +566,8 @@ class PosCart extends ChangeNotifier {
     'resumedSaleId': _resumedSaleId,
     'resumedInvoiceNumber': _resumedInvoiceNumber,
     if (_pending != null) 'pending': _pending!.toJson(),
+    'cartId': _cartId,
+    if (_phoneItems.isNotEmpty) 'phoneItems': {for (final e in _phoneItems.entries) e.key: e.value.wire},
   };
 
   /// Restores the invoice saved before a reload, with the products' CURRENT data. Only into an empty,
@@ -503,6 +625,17 @@ class PosCart extends ChangeNotifier {
       _savedDiscountValue = _discountValue;
     }
     _pending = PendingCheckout.fromJson(j['pending']);
+    final savedCartId = j['cartId'];
+    if (savedCartId is String && RegExp(r'^[A-Za-z0-9_-]{16,64}$').hasMatch(savedCartId)) {
+      _cartId = savedCartId; // the same unfinished invoice keeps its id
+      final items = j['phoneItems'];
+      if (items is Map) {
+        for (final e in items.entries) {
+          final o = PhoneItemOutcome.fromWire(e.value);
+          if (o != null && _phoneItems.length < _maxPhoneItems) _phoneItems['${e.key}'] = o;
+        }
+      }
+    }
     if (_lines.isEmpty && _pending == null && _resumedSaleId == null) return;
     _restored = RestoredCart(lines: _lines.length, missing: missing, uncertain: _pending != null);
     notifyListeners();

@@ -427,6 +427,66 @@ class FakeProductBackend {
     return null;
   }
 
+  // ── Mobile ↔ Desktop POS link (Android companion), desktop side only ──────
+
+  /// True once "the phone" has paired (tests flip it).
+  bool posLinkConnected = false;
+
+  /// Items "the phone" sent; delivered on every desktop poll until acknowledged (like the server).
+  final List<Map<String, dynamic>> posLinkQueue = [];
+
+  /// Every desktop poll: {cartId, accepting}.
+  final List<Map<String, dynamic>> posLinkPolls = [];
+
+  /// Every acknowledgement: {clientItemId, outcome}.
+  final List<Map<String, dynamic>> posLinkAcks = [];
+
+  /// Fail the next acknowledgements like a lost network answer.
+  int dropPosLinkAcks = 0;
+
+  /// The link state the poll reports (CLOSED to end it).
+  String? posLinkStateOverride;
+
+  http.Response _posLink(String path, String method, Map<String, dynamic> Function() body) {
+    if (path == '/api/pos-link/pairings' && method == 'POST') {
+      return _json(200, {
+        'pairingId': 'pairing-0000000000000001',
+        'qrCode': 'CLIXSELL-PAIR:1:pairing-0000000000000001:secret-00000000000001',
+        'expiresAt': '2026-12-15T10:00:00Z',
+        'expiresInSeconds': 120,
+        'serverAddresses': ['http://192.168.1.20:8080/api'],
+      });
+    }
+    if (path == '/api/pos-link/desktop/poll' && method == 'POST') {
+      final b = body();
+      posLinkPolls.add({'cartId': b['cartId'], 'accepting': b['accepting']});
+      final state = posLinkStateOverride ?? (posLinkConnected ? 'CONNECTED' : 'PENDING');
+      return _json(200, {
+        'state': state,
+        'phoneConnected': state == 'CONNECTED',
+        'closeReason': state == 'CLOSED' ? 'PHONE_DISCONNECTED' : null,
+        'items': state == 'CONNECTED' ? posLinkQueue : <Object>[],
+      });
+    }
+    if (path == '/api/pos-link/desktop/ack' && method == 'POST') {
+      if (dropPosLinkAcks > 0) {
+        dropPosLinkAcks--;
+        throw http.ClientException('Connection reset');
+      }
+      for (final r in (body()['results'] as List)) {
+        final m = Map<String, dynamic>.from(r as Map);
+        posLinkAcks.add(m);
+        posLinkQueue.removeWhere((i) => i['clientItemId'] == m['clientItemId']);
+      }
+      return http.Response('', 204);
+    }
+    if (path.startsWith('/api/pos-link/pairings/') && method == 'DELETE') {
+      posLinkConnected = false;
+      return http.Response('', 204);
+    }
+    return _error(400, 'BAD_REQUEST', 'Unexpected pos-link request');
+  }
+
   // ── Request handling ───────────────────────────────────────────────────
 
   Future<http.Response> _handle(http.Request request) async {
@@ -568,6 +628,10 @@ class FakeProductBackend {
         body,
         request.url.queryParameters,
       );
+    }
+    if (path.startsWith('/api/pos-link')) {
+      if (role == 'SYSTEM_ADMIN') return _forbidden();
+      return _posLink(path, method, body);
     }
     // Products: Store Admin (all) and Cashier (read only), own store
     if (path.startsWith('/api/products')) {
