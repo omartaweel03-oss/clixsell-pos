@@ -154,10 +154,25 @@ public class AuthService {
         }
     }
 
-    /** Ends the session of this token. */
+    /** Tells listeners (the mobile ↔ desktop link) that a session ended; optional so plain tests need none. */
+    private org.springframework.context.ApplicationEventPublisher events;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEvents(org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
+    }
+
+    /** Ends the session of this token (and every mobile link that used it). */
     @Transactional
     public void logout(String token) {
-        sessions.findByTokenHash(hash(token)).ifPresent(sessions::delete);
+        String h = hash(token);
+        sessions.findByTokenHash(h).ifPresent(sessions::delete);
+        if (events != null) events.publishEvent(new SessionEndedEvent(h));
+    }
+
+    /** The stored key of a login token (its SHA-256 hash): identifies a session without keeping the token. */
+    public static String sessionKey(String token) {
+        return hash(token);
     }
 
     /**
