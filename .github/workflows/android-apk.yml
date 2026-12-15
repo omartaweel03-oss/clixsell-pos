@@ -109,8 +109,17 @@ jobs:
           grep -q "networkSecurityConfig" demo-manifest.txt
           grep -q "networkSecurityConfig" strict-manifest.txt
           if grep -q "usesCleartextTraffic" strict-manifest.txt; then echo "strict APK must not set usesCleartextTraffic"; exit 1; fi
-          "$aapt" dump xmltree "$strict" --file res/xml/network_security_config.xml | tee strict-net.txt
+          # release builds shorten resource file names (res/xml/x.xml -> res/aB.xml): find them in the resource table
+          resfile() { "$aapt" dump resources "$1" | grep -A1 -E "xml/$2\$" | sed -n 's/.*(file) \([^ ]*\) type=XML.*/\1/p' | head -1; }
+          sf=$(resfile "$strict" network_security_config); df=$(resfile "$demo" network_security_config_demo)
+          echo "strict network config: $sf   demo network config: $df"
+          [ -n "$sf" ] && [ -n "$df" ]
+          "$aapt" dump xmltree "$strict" --file "$sf" | tee strict-net.txt
           grep -q "cleartextTrafficPermitted.*=false" strict-net.txt
+          if grep -q "cleartextTrafficPermitted.*=true" strict-net.txt; then echo "strict APK allows cleartext"; exit 1; fi
+          [ -z "$(resfile "$strict" network_security_config_demo)" ] || { echo "strict APK contains the DEMO network config"; exit 1; }
+          "$aapt" dump xmltree "$demo" --file "$df" | tee demo-net.txt
+          grep -q "cleartextTrafficPermitted.*=true" demo-net.txt
           "$apksigner" verify --print-certs "$demo" | tee demo-cert.txt
           grep -q "CN=Android Debug" demo-cert.txt   # TEST SIGNING ONLY (throw-away debug key from this runner)
           # no secrets inside the APK
