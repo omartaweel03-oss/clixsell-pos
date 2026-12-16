@@ -86,7 +86,7 @@ public final class ProductText {
             Map.entry("نيفيا", "nivea"), Map.entry("دوف", "dove"), Map.entry("فيري", "fairy"), Map.entry("كلوركس", "clorox"),
             Map.entry("بامبرز", "pampers"), Map.entry("هاينز", "heinz"), Map.entry("كيتشب", "ketchup"),
             Map.entry("مايونيز", "mayonnaise"), Map.entry("نوتيلا", "nutella"), Map.entry("مارلبورو", "marlboro"),
-            Map.entry("بطاطا", "potato"), Map.entry("فول", "beans"), Map.entry("حمص", "chickpeas"), Map.entry("طماطم", "tomato"),
+            Map.entry("بطاطا", "potato"), Map.entry("فول", "beans"), Map.entry("مدمس", "fava"), Map.entry("حمص", "chickpeas"), Map.entry("طماطم", "tomato"),
             Map.entry("بندوره", "tomato"), Map.entry("زعتر", "zaatar"), Map.entry("زيتون", "olive"), Map.entry("عسل", "honey"),
             Map.entry("تمر", "dates"), Map.entry("ماجي", "maggi"), Map.entry("نودلز", "noodles"), Map.entry("شعيريه", "vermicelli"),
             Map.entry("milks", "milk"), Map.entry("juices", "juice"), Map.entry("chocolates", "chocolate"),

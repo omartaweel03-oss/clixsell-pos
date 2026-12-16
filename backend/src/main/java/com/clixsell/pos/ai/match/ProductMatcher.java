@@ -108,6 +108,9 @@ public final class ProductMatcher {
             for (String t : new HashSet<>(pp.tokens())) df.merge(t, 1, Integer::sum);
         }
         int n = Math.max(1, catalog.size());
+        // a brand written in two words on the package ("Kit Kat") and in one word in the store ("KitKat"): use the
+        // joined word when only the joined form is known in this store's catalogue
+        joinSplitWords(qTokens, df);
         String qCategory = categoryKey(r.category());
         Set<String> brandSet = new HashSet<>(brand);
 
@@ -190,9 +193,25 @@ public final class ProductMatcher {
     static Outcome outcome(List<Candidate> top) {
         if (top.isEmpty()) return Outcome.NO_MATCH;
         Candidate first = top.get(0);
-        boolean clear = top.size() == 1 || top.get(1).score() <= first.score() - 15;
+        // clear = no second product close behind AND no second product that itself scores as high as a strong match
+        // (e.g. "Galaxy chocolate" with both the plain and the caramel bar in stock): then the cashier chooses
+        boolean clear = top.size() == 1
+                || (top.get(1).score() <= first.score() - 15 && top.get(1).score() < STRONG);
         if (first.level() == Level.STRONG && clear) return Outcome.MATCHED;
         return Outcome.AMBIGUOUS;
+    }
+
+    static void joinSplitWords(List<String> tokens, Map<String, Integer> df) {
+        for (int i = 0; i + 1 < tokens.size(); i++) {
+            String a = tokens.get(i), b = tokens.get(i + 1);
+            if (a.length() < 2 || b.length() < 2 || df.containsKey(a) || df.containsKey(b)) continue;
+            if (!a.chars().allMatch(Character::isLetter) || !b.chars().allMatch(Character::isLetter)) continue;
+            String joined = a + b;
+            if (df.containsKey(joined)) {
+                tokens.set(i, joined);
+                tokens.remove(i + 1);
+            }
+        }
     }
 
     private static double weight(String t, Map<String, Integer> df, int n) {
