@@ -335,7 +335,7 @@ try {
   # store 2 closes its shift; store 1 keeps its shift OPEN (a cashier still working)
   function Close-Shift($st) {
     $CH = Hdr (Login $st.Cashier $script:Pw[$st.Cashier])
-    $cur = Invoke-RestMethod "$Api/shifts/current" -Headers $CH
+    $cur = (Invoke-RestMethod "$Api/shifts/current" -Headers $CH).shift
     Post "/shifts/$($cur.shiftId)/close" $CH @{ countedCash = $cur.expectedCash; note = 'demo close'; version = $cur.version } | Out-Null
   }
   Close-Shift $script:Stores[1]
@@ -405,7 +405,7 @@ try {
   Check ($o.Outcome -eq 'DEFERRED' -and $o.Line -match 'OPEN_SHIFTS') "update DEFERRED while a cash shift is open ($($o.Line))"
   Check ((Get-CurrentDir) -eq $OldDir) 'nothing installed while the shift was open'
   Check (@(Get-LogLines | Select-Object -Skip $mark | Where-Object { $_ -match "update available: $([regex]::Escape($OldDir)) -> $([regex]::Escape($NewDir))" }).Count -ge 1) "update detected: $OldDir -> $NewDir"
-  $cur = Invoke-RestMethod "$Api/shifts/current" -Headers $CH1
+  $cur = (Invoke-RestMethod "$Api/shifts/current" -Headers $CH1).shift
   Post "/shifts/$($cur.shiftId)/close" $CH1 @{ countedCash = $cur.expectedCash; note = 'demo close'; version = $cur.version } | Out-Null
   Note 'shift closed; the updater retries by itself every 5 minutes and installs once the store has been idle for the REAL 10-minute quiet period'
 
@@ -545,7 +545,7 @@ try {
   $sh = Post '/shifts' $CH1 @{ drawerId = $drawers[0].drawerId; openingCash = 50 }
   $sale = Post '/sales' $CH1 @{ items = @(@{ productId = $st1.Products[30]; quantity = 1 }); paymentMethod = 'CASH'; cashReceived = 50 }
   Check ($sale.saleId -gt 0 -and "$($sale.status)" -eq 'COMPLETED') "new cash sale on the updated version: invoice $($sale.invoiceNumber), total $($sale.total)"
-  $cur = Invoke-RestMethod "$Api/shifts/current" -Headers $CH1
+  $cur = (Invoke-RestMethod "$Api/shifts/current" -Headers $CH1).shift
   Post "/shifts/$($cur.shiftId)/close" $CH1 @{ countedCash = $cur.expectedCash; note = 'demo close'; version = $cur.version } | Out-Null
   Pass 'shift closed after the new sale'
   Test-AppStarts 'new'
