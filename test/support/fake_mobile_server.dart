@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:clixsell_pos/mobile/camera/scanner_camera.dart';
+import 'package:clixsell_pos/mobile/identify/product_photo.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -71,6 +73,33 @@ class FakeMobileServer {
   /// Network failures for the next POST transfers.
   int dropSends = 0;
 
+  // photo identification (/api/ai): the server's answers, scripted by the tests
+  Map<String, dynamic> aiStatus = {
+    'available': false,
+    'state': 'NOT_CONFIGURED',
+    'model': null,
+    'maxImageBytes': 2000000,
+  };
+
+  /// true = an older server without /api/ai (404).
+  bool aiMissing = false;
+
+  /// The identify answer (outcome, recognition, candidates); null = use [aiError].
+  Map<String, dynamic>? aiResult;
+
+  /// (status, code) of a refused identify.
+  (int, String)? aiError;
+
+  /// Network failures for the next identify calls.
+  int aiDrops = 0;
+
+  /// When set, identify answers only after this completes (a slow AI).
+  Future<void>? aiHold;
+
+  /// clientRequestId of every identify that reached the server, and the bytes received.
+  final List<String> aiRequestIds = [];
+  final List<int> aiImageSizes = [];
+
   String? _token;
 
   http.Client client() => MockClient(_handle);
@@ -121,6 +150,39 @@ class FakeMobileServer {
       logouts++;
       _token = null;
       return http.Response('', 204);
+    }
+    if (path == '/api/ai/status') {
+      if (aiMissing) return _error(404, 'NOT_FOUND');
+      return _json(200, aiStatus);
+    }
+    if (path == '/api/ai/identify' && r.method == 'POST') {
+      if (aiMissing) return _error(404, 'NOT_FOUND');
+      if (aiDrops > 0) {
+        aiDrops--;
+        throw http.ClientException('Connection reset');
+      }
+      final body = latin1.decode(r.bodyBytes);
+      if (!(r.headers['content-type'] ?? '').startsWith(
+            'multipart/form-data',
+          ) ||
+          !body.contains('name="image"')) {
+        return _error(400, 'IMAGE_MISSING');
+      }
+      final id = RegExp(
+        r'name="clientRequestId"\r\n\r\n([^\r]*)',
+      ).firstMatch(body)?.group(1);
+      aiRequestIds.add(id ?? '');
+      aiImageSizes.add(r.bodyBytes.length);
+      final hold = aiHold;
+      if (hold != null) await hold;
+      final e = aiError;
+      if (e != null) return _error(e.$1, e.$2);
+      return _json(200, {
+        'requestId': 'ai-0001',
+        'model': 'test-double',
+        'elapsedMs': 5,
+        ...?aiResult,
+      });
     }
     if (path == '/api/products/by-barcode') {
       lookups++;
@@ -243,4 +305,37 @@ class FakeScannerCamera implements ScannerCamera {
   Future<void> toggleTorch() async => torch++;
   @override
   Future<void> dispose() async => disposed = true;
+}
+
+/// A photo camera for tests: [problem] makes [open] fail; [capture] returns [photo].
+class FakePhotoCamera implements PhotoCamera {
+  PhotoCameraProblem? problem;
+  Uint8List photo = Uint8List.fromList(List.filled(64, 7));
+  int opens = 0;
+  int captures = 0;
+  int disposes = 0;
+  bool isOpen = false;
+
+  @override
+  Future<void> open() async {
+    opens++;
+    if (problem != null) throw PhotoCameraException(problem!);
+    isOpen = true;
+  }
+
+  @override
+  Widget preview() =>
+      Container(key: const Key('fakePhotoCamera'), color: Colors.black);
+
+  @override
+  Future<Uint8List> capture() async {
+    captures++;
+    return photo;
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposes++;
+    isOpen = false;
+  }
 }

@@ -1,10 +1,17 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- ClixSell: the app talks to the store's ClixSell backend (Spring Boot). -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Live barcode / pairing-code scanning on the device (ML Kit, no internet needed). -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <!-- The camera is not required to install the app (desktop-style tablets without one still work). -->
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.any" android:required="false"
+        tools:replace="android:required"/>
+    <!-- The camera plugin (product photo for AI identification) also declares these; the app takes still
+         photos only and keeps them in its own memory/cache, so they are removed from the final APK. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove"/>
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove"/>
     <!-- Network: ${clixsellNetworkConfig} is network_security_config (HTTPS only, the production
          build) or network_security_config_demo (the explicitly labelled DEMO / TEST build: plain HTTP
          allowed; the app itself accepts it only for private network addresses). See android/README_ANDROID.md. -->

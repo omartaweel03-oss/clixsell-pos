@@ -1,0 +1,246 @@
+package com.clixsell.pos.ai.match;
+
+import com.clixsell.pos.ai.Recognition;
+import com.clixsell.pos.product.BarcodeForms;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Ranks the products of ONE store against what the AI read from a photo. Explainable, deterministic, no
+ * learning: every candidate carries the reasons and conflicts behind its score.
+ *
+ * <p>Score (0-100, a ranking score, NOT a probability):
+ * <ol>
+ *   <li>a readable barcode equal to a product's barcode (or its UPC/EAN form) is decisive: 100;</li>
+ *   <li>text: weighted word coverage both ways (photo words found in the product name, and product words found
+ *       in the photo); weights are inverse document frequency over this store's catalogue, so words shared by
+ *       many products ("juice", "500") count less than identity words (a brand); brand words count 1.5x;
+ *       typos/spelling variants match through a bounded edit distance;</li>
+ *   <li>size: same net content (0.5 L = 500 ml) adds evidence; a DIFFERENT size cuts the score below the
+ *       "strong" level whatever the text similarity; a different pack count likewise;</li>
+ *   <li>variant: different flavor/diet/fat words (strawberry vs vanilla, 3% vs 1%) cut the score;</li>
+ *   <li>category agreement adds a little.</li>
+ * </ol>
+ * Candidates need real identity evidence (a non-generic word or the barcode) and a minimum score; the list is
+ * never padded to five.
+ */
+public final class ProductMatcher {
+
+    public static final int MAX_CANDIDATES = 5;
+    static final int MIN_SCORE = 35;
+    static final int STRONG = 75;
+    static final int POSSIBLE = 55;
+
+    /** One product of the signed-in store as stored in the database (authoritative price and stock). */
+    public record CatalogItem(long productId, String name, String barcode, String category, String supplier,
+                              double sellingPrice, int quantity) {
+    }
+
+    public enum Level { STRONG, POSSIBLE, WEAK }
+
+    public record Candidate(CatalogItem product, int score, Level level, List<String> reasons, List<String> conflicts) {
+    }
+
+    public enum Outcome { MATCHED, AMBIGUOUS, NO_MATCH, INSUFFICIENT_INFO }
+
+    public record Result(Outcome outcome, List<Candidate> candidates) {
+    }
+
+    private static final Map<String, Set<String>> CATEGORY_WORDS = Map.of(
+            "dairy", Set.of("dairy", "milk", "cheese", "yogurt", "labneh", "البان", "الألبان", "حليب", "اجبان"),
+            "drinks", Set.of("drinks", "drink", "beverages", "beverage", "juice", "water", "soda", "cola", "مشروبات", "عصائر"),
+            "snacks", Set.of("snacks", "snack", "chips", "biscuits", "chocolate", "sweets", "candy", "تسالي", "حلويات"),
+            "cleaning", Set.of("cleaning", "detergent", "household", "منظفات", "تنظيف"),
+            "personalcare", Set.of("personal", "care", "personalcare", "cosmetics", "hygiene", "shampoo", "soap", "عنايه"),
+            "bakery", Set.of("bakery", "bread", "مخبوزات", "خبز"),
+            "canned", Set.of("canned", "cans", "معلبات"));
+
+    private ProductMatcher() {
+    }
+
+    public static Result match(Recognition r, List<CatalogItem> catalog) {
+        if (r == null || !r.product() || !r.hasIdentity()) return new Result(Outcome.INSUFFICIENT_INFO, List.of());
+
+        // 1. barcode read from the package: decisive when it exists in THIS store
+        List<Candidate> out = new ArrayList<>();
+        Set<Long> byBarcode = new HashSet<>();
+        if (r.barcodeDigits() != null) {
+            Set<String> forms = new HashSet<>(BarcodeForms.candidates(r.barcodeDigits(), null));
+            forms.add(r.barcodeDigits());
+            for (CatalogItem p : catalog) {
+                if (p.barcode() != null && forms.contains(p.barcode().trim())) {
+                    out.add(new Candidate(p, 100, Level.STRONG, List.of("same barcode"), List.of()));
+                    byBarcode.add(p.productId());
+                }
+            }
+        }
+
+        // 2. text, size, variant, category
+        String sizeText = r.sizeValue() == null ? null : fmt(r.sizeValue()) + " " + r.sizeUnit();
+        List<String> other = r.otherText() == null ? List.of() : r.otherText();
+        // The name, flavour, size and brand describe the product. Other package text (slogans, ingredients, or
+        // even instructions printed on purpose) is untrusted: it may only SUPPORT a product (product words found
+        // in it), never dilute the score and never decide size or variant.
+        ProductText.Parsed q = ProductText.parse(join(r.name(), r.nameEn(), r.flavor(), sizeText));
+        List<String> brand = r.brand() == null ? List.of() : ProductText.parse(r.brand()).tokens();
+        List<String> qTokens = new ArrayList<>(q.tokens());
+        qTokens.addAll(brand);
+        List<String> supportTokens = new ArrayList<>(qTokens);
+        supportTokens.addAll(ProductText.parse(String.join(" ", other)).tokens());
+        if (qTokens.isEmpty()) {
+            // only a barcode was readable: it is either this store's product (above) or not in this store
+            if (out.isEmpty()) return new Result(r.barcodeDigits() != null ? Outcome.NO_MATCH : Outcome.INSUFFICIENT_INFO, List.of());
+            return new Result(outcome(out), List.copyOf(out));
+        }
+
+        Map<Long, ProductText.Parsed> parsed = new HashMap<>();
+        Map<String, Integer> df = new HashMap<>();
+        for (CatalogItem p : catalog) {
+            ProductText.Parsed pp = ProductText.parse(p.name());
+            parsed.put(p.productId(), pp);
+            for (String t : new HashSet<>(pp.tokens())) df.merge(t, 1, Integer::sum);
+        }
+        int n = Math.max(1, catalog.size());
+        String qCategory = categoryKey(r.category());
+        Set<String> brandSet = new HashSet<>(brand);
+
+        for (CatalogItem p : catalog) {
+            if (byBarcode.contains(p.productId())) continue;
+            ProductText.Parsed pp = parsed.get(p.productId());
+            if (pp.tokens().isEmpty()) continue;
+            List<String> reasons = new ArrayList<>();
+            List<String> conflicts = new ArrayList<>();
+
+            double qw = 0, qhit = 0;
+            boolean identity = false;
+            Set<String> seen = new HashSet<>();
+            for (String t : qTokens) {
+                if (!seen.add(t)) continue;
+                double w = weight(t, df, n) * (brandSet.contains(t) ? 1.5 : 1.0);
+                double best = best(t, pp.tokens());
+                qw += w;
+                qhit += w * best;
+                if (best > 0 && !ProductText.GENERIC.contains(t) && !t.startsWith("pct")) identity = true;
+                if (best > 0 && brandSet.contains(t)) addOnce(reasons, "same brand");
+            }
+            if (!identity) continue;
+            double pw = 0, phit = 0;
+            for (String u : new HashSet<>(pp.tokens())) {
+                double w = weight(u, df, n);
+                pw += w;
+                phit += w * best(u, supportTokens);
+            }
+            double score = 0.65 * (qw == 0 ? 0 : qhit / qw) + 0.35 * (pw == 0 ? 0 : phit / pw);
+            reasons.add("name words in common");
+
+            ProductText.Size a = q.size(), b = pp.size();
+            if (a != null && b != null) {
+                if (a.sameAmount(b) && a.packCount() == b.packCount()) {
+                    score += 0.15;
+                    reasons.add("same size " + b.label());
+                } else if (a.sameDimension(b) && !a.sameAmount(b)) {
+                    score *= 0.45;
+                    conflicts.add("different size: photo " + a.label() + ", product " + b.label());
+                } else if (a.packCount() != b.packCount()) {
+                    score *= 0.6;
+                    conflicts.add("different pack: photo " + a.label() + ", product " + b.label());
+                } else {
+                    score *= 0.8;
+                    conflicts.add("size in a different unit");
+                }
+            }
+            Set<String> qv = variants(qTokens), pv = variants(pp.tokens());
+            if (!qv.isEmpty() && !pv.isEmpty()) {
+                Set<String> common = new HashSet<>(qv);
+                common.retainAll(pv);
+                if (common.isEmpty()) {
+                    score *= 0.5;
+                    conflicts.add("different variant: photo " + String.join("/", qv) + ", product " + String.join("/", pv));
+                } else if (common.size() == qv.size() && common.size() == pv.size()) {
+                    score += 0.05;
+                    reasons.add("same variant " + String.join("/", common));
+                } else {
+                    score *= 0.8;
+                    conflicts.add("variant partly different");
+                }
+            }
+            if (qCategory != null && qCategory.equals(categoryKey(p.category()))) {
+                score += 0.05;
+                reasons.add("same category");
+            }
+            int s = (int) Math.round(Math.max(0, Math.min(1, score)) * 100);
+            if (s >= 100) s = 99; // 100 is reserved for a barcode match
+            if (s < MIN_SCORE) continue;
+            Level level = s >= STRONG && conflicts.isEmpty() ? Level.STRONG : s >= POSSIBLE ? Level.POSSIBLE : Level.WEAK;
+            out.add(new Candidate(p, s, level, List.copyOf(reasons), List.copyOf(conflicts)));
+        }
+        out.sort(Comparator.comparingInt(Candidate::score).reversed()
+                .thenComparing(c -> c.product().name().toLowerCase(Locale.ROOT)));
+        List<Candidate> top = out.size() > MAX_CANDIDATES ? List.copyOf(out.subList(0, MAX_CANDIDATES)) : List.copyOf(out);
+        return new Result(outcome(top), top);
+    }
+
+    static Outcome outcome(List<Candidate> top) {
+        if (top.isEmpty()) return Outcome.NO_MATCH;
+        Candidate first = top.get(0);
+        boolean clear = top.size() == 1 || top.get(1).score() <= first.score() - 15;
+        if (first.level() == Level.STRONG && clear) return Outcome.MATCHED;
+        return Outcome.AMBIGUOUS;
+    }
+
+    private static double weight(String t, Map<String, Integer> df, int n) {
+        double idf = Math.log(1.0 + (double) n / (1 + df.getOrDefault(t, 0)));
+        if (ProductText.GENERIC.contains(t)) idf *= 0.3;
+        if (t.length() <= 1) idf *= 0.3;
+        return Math.max(0.05, idf);
+    }
+
+    private static double best(String t, List<String> tokens) {
+        double best = 0;
+        for (String u : tokens) {
+            best = Math.max(best, ProductText.similarity(t, u));
+            if (best == 1.0) break;
+        }
+        return best;
+    }
+
+    private static Set<String> variants(List<String> tokens) {
+        Set<String> v = new HashSet<>();
+        for (String t : tokens) if (ProductText.VARIANTS.contains(t) || t.startsWith("pct")) v.add(t);
+        return v;
+    }
+
+    static String categoryKey(String c) {
+        if (c == null) return null;
+        String norm = ProductText.normalize(c).replace(" ", "");
+        String spaced = ProductText.normalize(c);
+        for (Map.Entry<String, Set<String>> e : CATEGORY_WORDS.entrySet()) {
+            if (e.getKey().equals(norm)) return e.getKey();
+            for (String w : spaced.split(" ")) {
+                if (e.getValue().contains(w) || e.getValue().contains(ProductText.normalize(w))) return e.getKey();
+            }
+        }
+        return null;
+    }
+
+    private static void addOnce(List<String> l, String s) {
+        if (!l.contains(s)) l.add(s);
+    }
+
+    private static String join(String... s) {
+        StringBuilder b = new StringBuilder();
+        for (String x : s) if (x != null && !x.isBlank()) b.append(' ').append(x);
+        return b.toString();
+    }
+
+    private static String fmt(double v) {
+        return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(v);
+    }
+}

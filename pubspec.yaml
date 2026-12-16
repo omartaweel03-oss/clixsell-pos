@@ -50,6 +50,11 @@ dependencies:
   url_launcher_android: 6.3.30
   # Android companion barcode/QR camera (ML Kit). Pinned like the other dependencies.
   mobile_scanner: 7.5.0
+  # Product photo for AI identification (Android companion). camera's default implementations are
+  # Android/iOS/web only, so the Windows build gets no new plugin (generated_plugins.cmake unchanged).
+  camera: 0.12.2
+  # Pure Dart: resize, bake EXIF orientation, re-encode JPEG (drops EXIF incl. GPS) before upload.
+  image: 4.13.1
 
 dev_dependencies:
   flutter_test:

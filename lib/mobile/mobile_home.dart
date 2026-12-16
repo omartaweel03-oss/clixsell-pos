@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n/ai_strings.dart';
 import '../l10n/pos_link_strings.dart';
 import '../models/app_user.dart';
 import '../services/api_http.dart';
@@ -9,6 +11,8 @@ import '../state/connection_monitor.dart';
 import '../theme/app_theme.dart';
 import 'camera/scanner_camera.dart';
 import 'identify/photo_identification.dart';
+import 'identify/photo_identify_page.dart';
+import 'identify/product_photo.dart';
 import 'mobile_app.dart';
 import 'mobile_config.dart';
 import 'mobile_scan.dart';
@@ -24,6 +28,7 @@ class MobileHomePage extends StatefulWidget {
     required this.link,
     required this.serverUrl,
     required this.cameraFactory,
+    required this.photoCameraFactory,
     required this.locale,
     required this.onLanguage,
     required this.onLogout,
@@ -35,6 +40,7 @@ class MobileHomePage extends StatefulWidget {
   final PhoneLink link;
   final String serverUrl;
   final CameraFactory cameraFactory;
+  final PhotoCameraFactory photoCameraFactory;
   final Locale locale;
   final ValueChanged<Locale> onLanguage;
   final Future<void> Function() onLogout;
@@ -49,10 +55,107 @@ class _MobileHomePageState extends State<MobileHomePage> {
     HealthApiClient(widget.http),
   )..start();
 
+  late final AiApi _ai = AiApiClient(widget.http);
+
+  /// Last known photo identification status (null = not known yet). The server decides: the phone has no
+  /// AI key and no AI of its own.
+  AiStatus? _aiStatus;
+  bool _checkingAi = false;
+
+  static const _consentKey = 'clixsell.mobile.aiPhotoConsent';
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshAi();
+  }
+
   @override
   void dispose() {
     _server.dispose();
     super.dispose();
+  }
+
+  Future<AiStatus> _refreshAi() async {
+    AiStatus s;
+    try {
+      s = await _ai.status();
+    } catch (_) {
+      s = const AiStatus(available: false, state: 'UNKNOWN');
+    }
+    if (mounted) setState(() => _aiStatus = s);
+    return s;
+  }
+
+  Future<void> _openPhoto() async {
+    if (_checkingAi) return;
+    setState(() => _checkingAi = true);
+    final s = await _refreshAi();
+    if (!mounted) return;
+    setState(() => _checkingAi = false);
+    final t = AiStrings.of(context);
+    if (!s.available) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          key: const Key('aiUnavailableDialog'),
+          icon: const Icon(
+            Icons.no_photography_outlined,
+            color: AppColors.textMuted,
+          ),
+          title: Text(t.unavailableTitle),
+          content: Text(t.unavailableReason(s.state)),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(PosLinkStrings.of(ctx).close),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    if (prefs.getBool(_consentKey) != true) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          key: const Key('aiConsentDialog'),
+          icon: const Icon(Icons.privacy_tip_outlined, color: AppColors.info),
+          title: Text(t.consentTitle),
+          content: SingleChildScrollView(child: Text(t.consentBody)),
+          actions: [
+            TextButton(
+              key: const Key('aiConsentCancel'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(t.cancel),
+            ),
+            FilledButton(
+              key: const Key('aiConsentAccept'),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(t.consentAccept),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      await prefs.setBool(_consentKey, true);
+      if (!mounted) return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PhotoIdentifyPage(
+          api: _ai,
+          camera: widget.photoCameraFactory(),
+          lookup: BarcodeLookupClient(widget.http),
+          link: widget.link,
+          onPair: _openPairing,
+          onScanBarcode: _openScanner,
+          maxImageBytes: s.maxImageBytes,
+        ),
+      ),
+    );
   }
 
   void _openScanner() => Navigator.of(context).push(
@@ -180,8 +283,12 @@ class _MobileHomePageState extends State<MobileHomePage> {
               key: const Key('actionPhoto'),
               icon: Icons.photo_camera_outlined,
               label: t.identifyByPhoto,
-              unavailable: !PhotoIdentification.available,
-              onTap: () => _notAvailable(t.identifyByPhoto),
+              unavailable: _aiStatus != null && !_aiStatus!.available,
+              note: _aiStatus == null
+                  ? null
+                  : AiStrings.of(context).shortState(_aiStatus!.state),
+              busy: _checkingAi,
+              onTap: _openPhoto,
             ),
             _Action(
               key: const Key('actionPair'),
@@ -304,12 +411,20 @@ class _Action extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.unavailable = false,
+    this.note,
+    this.busy = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
   final bool unavailable;
+
+  /// Replaces "Not available yet" (e.g. why photo identification is off on this server).
+  final String? note;
+
+  /// A check is running (a small spinner instead of the arrow).
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -324,8 +439,20 @@ class _Action extends StatelessWidget {
           label,
           style: TextStyle(color: unavailable ? AppColors.textMuted : null),
         ),
-        subtitle: unavailable ? Text(t.notAvailableYet) : null,
-        trailing: unavailable
+        subtitle: unavailable
+            ? Text(
+                note ?? t.notAvailableYet,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              )
+            : null,
+        trailing: busy
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : unavailable
             ? const Icon(Icons.lock_clock_outlined, color: AppColors.textMuted)
             : const Icon(Icons.chevron_right),
         onTap: onTap,

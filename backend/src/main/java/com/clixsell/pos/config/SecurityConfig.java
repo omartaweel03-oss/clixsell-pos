@@ -40,6 +40,7 @@ import java.util.List;
  * POST/PUT/DELETE /api/products/**         STORE_ADMIN
  * /api/sales/**, /api/returns              STORE_ADMIN, CASHIER (POS)
  * /api/pos-link/**                         STORE_ADMIN, CASHIER (mobile ↔ desktop POS link)
+ * /api/ai/**                               STORE_ADMIN, CASHIER (photo product identification, read only)
  * </pre>
  * Not logged in → 401. Wrong role → 403. Which store's data a user sees is
  * decided separately, from the logged-in user (see CurrentUser).
@@ -128,6 +129,7 @@ public class SecurityConfig {
                         .hasAnyRole("STORE_ADMIN", "CASHIER")
                         // Mobile ↔ desktop POS link (Android companion): store users only, same account.
                         .requestMatchers("/api/pos-link", "/api/pos-link/**").hasAnyRole("STORE_ADMIN", "CASHIER")
+                        .requestMatchers("/api/ai", "/api/ai/**").hasAnyRole("STORE_ADMIN", "CASHIER")
                         .anyRequest().authenticated())
                 .addFilterBefore(new TokenAuthenticationFilter(authService), UsernamePasswordAuthenticationFilter.class);
         return http.build();

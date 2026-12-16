@@ -11,6 +11,7 @@ import '../state/auth_session.dart';
 import '../state/language_preference.dart';
 import '../theme/app_theme.dart';
 import 'camera/scanner_camera.dart';
+import 'identify/product_photo.dart';
 import 'mobile_config.dart';
 import 'mobile_home.dart';
 import 'phone_link.dart';
@@ -27,6 +28,7 @@ class MobileApp extends StatefulWidget {
     super.key,
     this.client,
     this.cameraFactory,
+    this.photoCameraFactory,
     this.store,
     this.initialLocale,
     this.linkFactory,
@@ -35,6 +37,9 @@ class MobileApp extends StatefulWidget {
   /// HTTP client (tests pass a fake server).
   final http.Client? client;
   final CameraFactory? cameraFactory;
+
+  /// The product-photo camera (tests pass a fake).
+  final PhotoCameraFactory? photoCameraFactory;
   final MobileServerStore? store;
   final Locale? initialLocale;
 
@@ -191,6 +196,7 @@ class _MobileAppState extends State<MobileApp> with WidgetsBindingObserver {
       link: _link!,
       serverUrl: _serverUrl!,
       cameraFactory: widget.cameraFactory ?? DeviceScannerCamera.new,
+      photoCameraFactory: widget.photoCameraFactory ?? DevicePhotoCamera.new,
       locale: _locale,
       onLanguage: _setLanguage,
       onLogout: _logout,

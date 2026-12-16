@@ -105,6 +105,30 @@ class ApiHttp {
   Future<dynamic> delete(String path) =>
       _send(() => client.delete(_uri(path), headers: _headers));
 
+  /// multipart/form-data POST with one file (the AI photo). Text [fields] are sent as form fields. Errors
+  /// become [ApiException] exactly like [post].
+  Future<dynamic> postFile(
+    String path, {
+    required String field,
+    required Uint8List bytes,
+    required String filename,
+    Map<String, String> fields = const {},
+    Duration? timeout,
+  }) => _send(() async {
+    final req = http.MultipartRequest('POST', _uri(path))
+      ..fields.addAll(fields)
+      ..files.add(
+        http.MultipartFile.fromBytes(
+          field,
+          bytes,
+          filename:
+              filename, // the server checks the content itself, not the name or type
+        ),
+      );
+    if (token != null) req.headers['Authorization'] = 'Bearer $token';
+    return http.Response.fromStream(await client.send(req));
+  }, timeout);
+
   /// GET of a file (e.g. a CSV export): the raw bytes and the response
   /// headers. Errors become [ApiException] exactly like [get].
   Future<({Uint8List bytes, Map<String, String> headers})> getBytes(

@@ -54,6 +54,12 @@ public class ApiExceptionHandler {
         return error(status, e.getReason().name(), e.getMessage(), Map.of());
     }
 
+    /** An upload above spring.servlet.multipart limits (e.g. a huge photo for /api/ai/identify). */
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiError> uploadTooLarge(org.springframework.web.multipart.MaxUploadSizeExceededException e) {
+        return error(HttpStatus.PAYLOAD_TOO_LARGE, "IMAGE_TOO_LARGE", "The upload is too large", Map.of());
+    }
+
     @ExceptionHandler(NotFoundException.class)
     public ResponseEntity<ApiError> notFound(NotFoundException e) {
         return error(HttpStatus.NOT_FOUND, e.getCode(), e.getMessage(), Map.of());

@@ -270,7 +270,7 @@ void main() {
     });
 
     testWidgets(
-      'the home screen has the companion actions only; later features are marked unavailable',
+      'the home screen has the companion actions only; unavailable features say why',
       (tester) async {
         await _start(tester, FakeMobileServer(), _Cams());
         await _login(tester);
@@ -292,12 +292,15 @@ void main() {
         ]) {
           expect(find.text(t), findsNothing, reason: t);
         }
-        expect(find.text('Not available yet'), findsNWidgets(2));
+        // Product Requests is a later phase; photo identification depends on the store server (here:
+        // no AI key on the server, so it says so and explains why)
+        expect(find.text('Not available yet'), findsOneWidget);
+        expect(find.text('Not set up on the store server'), findsOneWidget);
         await tester.tap(find.byKey(const Key('actionPhoto')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('notAvailableDialog')), findsOneWidget);
+        expect(find.byKey(const Key('aiUnavailableDialog')), findsOneWidget);
         expect(
-          find.textContaining('planned for a later phase'),
+          find.textContaining('not set up on the store server yet'),
           findsOneWidget,
         );
         await tester.tap(find.text('Close'));
@@ -740,7 +743,14 @@ void main() {
       await _login(tester);
       expect(find.text('مسح الباركود'), findsOneWidget);
       expect(find.text('الربط مع نقطة البيع'), findsOneWidget);
-      expect(find.text('غير متاح بعد'), findsNWidgets(2));
+      expect(
+        find.text('غير متاح بعد'),
+        findsOneWidget,
+      ); // Product Requests (later phase)
+      expect(
+        find.text('غير مُعدّ على خادم المتجر'),
+        findsOneWidget,
+      ); // photo: no AI key on the server
       expect(
         Directionality.of(tester.element(find.byKey(const Key('actionScan')))),
         TextDirection.rtl,
