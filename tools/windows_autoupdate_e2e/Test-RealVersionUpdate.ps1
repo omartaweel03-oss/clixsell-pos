@@ -394,7 +394,8 @@ try {
   # ═══ 7. the update gate: an open shift defers the update ═══
   $st1 = $script:Stores[0]
   $CH1 = Hdr (Login $st1.Cashier $script:Pw[$st1.Cashier])
-  $drawers = @(Invoke-RestMethod "$Api/drawers" -Headers (Hdr (Login $st1.Admin $script:Pw[$st1.Admin])))
+  $drawerList = Invoke-RestMethod "$Api/drawers" -Headers (Hdr (Login $st1.Admin $script:Pw[$st1.Admin]))
+  $drawers = @($drawerList | ForEach-Object { $_ })
   $open = Post '/shifts' $CH1 @{ drawerId = $drawers[0].drawerId; openingCash = 50 }
   $r = Invoke-Toolkit '5-Start-ClixSellDemoFeed.ps1' @('-DemoDir', $DemoDir, '-Port', "$FeedPort")
   Must ($r.Code -eq 0) 'toolkit started the loopback feed (127.0.0.1 only, no administrator, no firewall rule)'
@@ -411,7 +412,7 @@ try {
   # ═══ 8. the real automatic update ═══
   $mark2 = @(Get-LogLines).Count
   $feedMark = @(Get-FeedLines).Count
-  $o = Wait-Outcome $mark2 1800 @('INSTALLED', 'ROLLED_BACK', 'REJECTED', 'FAILED_NEEDS_ATTENTION', 'ABORTED')
+  $o = Wait-Outcome $mark2 1800 @('INSTALLED', 'ROLLED_BACK', 'REJECTED', 'FAILED_NEEDS_ATTENTION', 'ABORTED', 'ERROR')
   $deferrals = @(Get-LogLines | Select-Object -Skip $mark2 | Where-Object { $_ -match '^\S+ DEFERRED: ' })
   Note "deferrals while waiting for the quiet period: $($deferrals.Count) ($(($deferrals | ForEach-Object { ($_ -split ': ', 2)[1] }) -join ' / '))"
   Must ($o.Outcome -eq 'INSTALLED') "AUTOMATIC UPDATE INSTALLED by the old updater service: $($o.Line)"
@@ -442,7 +443,7 @@ try {
     $rec = Get-Content -Raw (Join-Path $bk[0].FullName 'BACKUP.json') | ConvertFrom-Json
     $ok = $true
     foreach ($pp in $rec.sha256.PSObject.Properties) { if ((Sha (Join-Path $bk[0].FullName $pp.Name)) -ne $pp.Value) { $ok = $false } }
-    Check ($ok -and "$($rec.integrityCheck)" -match 'ok') "backup copy matches its SHA-256 and passed the integrity check ($($rec.integrityCheck))"
+    Check ($ok -and "$($rec.integrityCheck)" -match 'integrity ok, schema V10') "backup copy matches its SHA-256 and passed the integrity check ($($rec.integrityCheck))"
   }
   $r = Invoke-Toolkit 'Test-ClixSellAfterUpdate.ps1' @('-ExpectedBuild', "$($New.build)", '-ExpectedCommit', "$($New.sourceCommit)")
   Check ($r.Code -eq 0) "toolkit after-update check passed (version, registry, health, backup SHA-256, db-check on a temporary copy) (exit $($r.Code))"
@@ -459,7 +460,7 @@ try {
   $cashierCode = (Get-Code 'GET' '/system/update-status' (Hdr (Login $script:Stores[0].Cashier $script:Pw[$script:Stores[0].Cashier]))).Code
   Check ($cashierCode -eq 403) "a cashier cannot see or control updates (HTTP $cashierCode)"
   $deadline = (Get-Date).AddSeconds(180)
-  do { Start-Sleep -Seconds 5; $us = Invoke-RestMethod "$Api/system/update-status" -Headers $sh1 } while ((-not $us.updater -or (UState $us) -notin @('UP_TO_DATE', 'IDLE')) -and (Get-Date) -lt $deadline)
+  do { Start-Sleep -Seconds 5; $us = Invoke-RestMethod "$Api/system/update-status" -Headers $sh1 } while ((UState $us) -ne 'UP_TO_DATE' -and (Get-Date) -lt $deadline)
   Check ($us.updater -and (UState $us) -eq 'UP_TO_DATE' -and $us.updater.live) "the NEW updater reports to the app: $(if ($us.updater) { "$($us.updater.state), live $($us.updater.live)" } else { 'no report' })"
   $r = Invoke-Toolkit '2-Test-ClixSellUpdateReadiness.ps1' @()
   Check ($r.Code -eq 0) "toolkit readiness after the update: idle, safe (exit $($r.Code))"
@@ -509,7 +510,7 @@ try {
   $mark = @(Get-LogLines).Count
   $cn = Get-Code 'POST' '/system/update-status/check' $sh1 '{}'
   Check ($cn.Code -eq 202) "store administrator pressed ""Check for updates"" (HTTP $($cn.Code); clears the postponement)"
-  $o = Wait-Outcome $mark 2400 @('INSTALLED', 'ROLLED_BACK', 'REJECTED', 'FAILED_NEEDS_ATTENTION', 'ABORTED', 'DEFERRED') $sh1
+  $o = Wait-Outcome $mark 2400 @('INSTALLED', 'ROLLED_BACK', 'REJECTED', 'FAILED_NEEDS_ATTENTION', 'ABORTED', 'DEFERRED', 'ERROR') $sh1
   Note "states seen in the app during the check: $($o.States -join ' -> '); max downloaded $($o.MaxBytes) of $($o.TotalBytes) bytes"
   Check (@(Get-LogLines | Select-Object -Skip $mark | Where-Object { $_ -match 'check requested by a store administrator in the app' }).Count -ge 1) 'the updater picked up "Check for updates" from the app'
   Check (@($o.States | Where-Object { $_ -in @('DOWNLOADING', 'VERIFYING', 'INSTALLING') }).Count -ge 1) "app showed the real update steps while it ran ($($o.States -join ' -> '))"
