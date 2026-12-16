@@ -58,6 +58,16 @@ public class UpdateGateController {
         this.token = tokenFile.isBlank() ? null : writeToken(Path.of(tokenFile));
     }
 
+    /** The gate (and the updater's status report) exists only when the token file could be written. */
+    boolean enabled() {
+        return token != null;
+    }
+
+    /** Constant-time comparison with this start's token (used by the updater's status report too). */
+    boolean tokenMatches(String given) {
+        return token != null && given != null && MessageDigest.isEqual(token, given.trim().getBytes(StandardCharsets.US_ASCII));
+    }
+
     /** Tests only: several test application contexts can share one token file, each holds its own token. */
     String tokenForTests() {
         return token == null ? null : new String(token, StandardCharsets.US_ASCII);

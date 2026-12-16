@@ -80,6 +80,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/system/update-gate").permitAll()
                         // automatic updates: release build for cashier computers (no data)
                         .requestMatchers(HttpMethod.GET, "/api/system/compatibility").permitAll()
+                        // the updater on this computer reports its state (loopback + per-start token, checked in the controller)
+                        .requestMatchers(HttpMethod.POST, "/api/system/update-status/report").permitAll()
+                        // the update as the desktop app shows it; "check now" / "postpone" (never sources or trust)
+                        .requestMatchers("/api/system/update-status", "/api/system/update-status/**").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
                         // A6: the customer's read-only receipt page (an unguessable link; rate-limited)
                         .requestMatchers(HttpMethod.GET, "/r/*").permitAll()
                         // Own password (Settings → Profile): admins only. Cashier passwords

@@ -36,8 +36,11 @@ public class WriteActivityTracker extends OncePerRequestFilter {
         if (!("POST".equals(m) || "PUT".equals(m) || "PATCH".equals(m) || "DELETE".equals(m))) return false;
         String path = request.getRequestURI();
         if (path == null || !path.startsWith("/api/")) return false;
-        // logging in/out changes no store data; the update gate is the updater itself (it must not block itself)
-        return !path.equals("/api/auth/login") && !path.equals("/api/auth/logout") && !path.equals("/api/system/update-gate");
+        // logging in/out changes no store data; the update gate is the updater itself (it must not block itself);
+        // the update status (updater reports, "check now", "postpone") changes no store data either and must neither
+        // restart the quiet period nor be refused while the gate is closed
+        return !path.equals("/api/auth/login") && !path.equals("/api/auth/logout") && !path.equals("/api/system/update-gate")
+                && !path.startsWith("/api/system/update-status");
     }
 
     @Override
