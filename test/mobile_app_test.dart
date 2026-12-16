@@ -8,6 +8,7 @@ import 'package:clixsell_pos/models/product_category.dart';
 import 'package:clixsell_pos/services/api_http.dart';
 import 'package:clixsell_pos/services/pos_link_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -745,6 +746,48 @@ void main() {
         TextDirection.rtl,
       );
     });
+
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      testWidgets(
+        '320 px (${locale.languageCode}): a long cashier name and store name are shown whole, '
+        'not cut off (Galaxy A13 observation)',
+        (tester) async {
+          final server = FakeMobileServer();
+          final acc = server.accounts['shini.cashier']!;
+          server.accounts['shini.cashier'] = (
+            acc.$1,
+            acc.$2,
+            'Mohammad Al-Khatib',
+            'Shini Supermarket Nablus',
+          );
+          await _start(
+            tester,
+            server,
+            _Cams(),
+            locale: locale,
+            size: const Size(320, 640),
+          );
+          await _login(tester);
+          expect(tester.takeException(), isNull);
+          for (final k in const ['homeHello', 'homeStore']) {
+            final p = tester.renderObject<RenderParagraph>(
+              find
+                  .descendant(
+                    of: find.byKey(Key(k)),
+                    matching: find.byType(RichText),
+                  )
+                  .first,
+            );
+            expect(p.didExceedMaxLines, isFalse, reason: '$k is cut off');
+            if (k == 'homeHello') {
+              // wider than one line at 320 px: it must wrap, not be cut to one line
+              expect(p.size.height, greaterThan(30));
+            }
+          }
+          expect(find.textContaining('Mohammad Al-Khatib'), findsOneWidget);
+        },
+      );
+    }
 
     for (final locale in const [Locale('en'), Locale('ar')]) {
       testWidgets(

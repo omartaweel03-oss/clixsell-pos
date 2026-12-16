@@ -61,3 +61,31 @@ the port; ClixSell does not change firewall, router or network settings.
 
 `lib/mobile/identify/photo_identification.dart` holds the integration points only
 (`PhotoIdentification.available = false`). There are no AI calls and no API keys in this build.
+
+## Physical-device results (owner-reported)
+
+Reported by the project owner after a manual test with the DEMO APK from CI (commit `03d38cc`) on a
+Samsung Galaxy A13 (SM-A137F), a real Windows installation of the ClixSell store server and desktop POS, on a
+private LAN, with disposable demo stores and accounts:
+
+| # | Check | Result |
+| --- | --- | --- |
+| 1 | APK installation | PASS |
+| 2 | App launch | PASS |
+| 3 | LAN server connection | PASS (after the owner added a restricted temporary Windows Firewall rule himself) |
+| 4 | Cashier sign-in | PASS |
+| 5 | Desktop POS QR pairing | PASS |
+| 6 | Camera start | PASS |
+| 7 | Manual barcode lookup | PASS |
+| 8 | Camera barcode scan (EAN-13 shown on a computer screen) | PASS |
+| 9 | Correct product found by barcode | PASS |
+| 10 | Product name and price match | PASS |
+| 11 | Product sent to the desktop invoice | PASS |
+| 12 | Quantity above 1 sent | PASS |
+| 13 | Cash test sale completed | PASS |
+| 14 | Receipt and total checked | PASS |
+
+Test product: "Shower Gel 500ml", EAN-13 `2009100000505`, 9.90 ILS. Other checks in the phone test guide
+(expiry, payment lock, stale invoice, disconnect, server restart, Arabic) have not been reported yet.
+Observation: the cashier's name in the home greeting was cut off on this phone; fixed by letting the greeting
+wrap to two lines (the DEMO badge moved to the app bar).

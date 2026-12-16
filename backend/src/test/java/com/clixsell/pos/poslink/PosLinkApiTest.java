@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 /**
  * Mobile ↔ Desktop POS link: secure pairing and invoice-bound transfer of scanned products.
@@ -545,6 +546,46 @@ class PosLinkApiTest extends ApiTestBase {
     }
 
     /** A clock the tests move forward. */
+
+    // ── disabled accounts and invalid sessions (graduation Android finalization) ──
+
+    @Test
+    void aDisabledCashierCanNeitherPairNorUseAnExistingLinkAndItsCartIsNotTouched() throws Exception {
+        String id = linked();
+        long cashierId = db.queryForObject("select user_id from users where username = ?", Long.class,
+                shini.cashierUsername());
+        Res off = call(shini.adminToken(), put("/api/store/cashiers/" + cashierId + "/status"), "{\"status\":\"INACTIVE\"}");
+        assertThat(off.status()).isEqualTo(200);
+        // both sessions of the disabled cashier are refused at authentication
+        assertThat(send(phone, id, item(1), CART_A, milk, null, 1).status()).isEqualTo(401);
+        assertThat(phoneState(phone, id).status()).isEqualTo(401);
+        assertThat(poll(shini.cashierToken(), id, CART_A, true).status()).isEqualTo(401);
+        assertThat(call(phone, post("/api/pos-link/pairings"), null).status()).isEqualTo(401);
+    }
+
+    @Test
+    void aMissingOrForgedTokenIsRefusedOnEveryLinkEndpoint() throws Exception {
+        String id = linked();
+        for (String token : new String[]{null, "not-a-real-token", phone + "x"}) {
+            assertThat(send(token, id, item(1), CART_A, milk, null, 1).status()).isIn(401, 403);
+            assertThat(phoneState(token, id).status()).isIn(401, 403);
+            assertThat(poll(token, id, CART_A, true).status()).isIn(401, 403);
+            assertThat(pair(token, "CLIXSELL-PAIR:1:" + id + ":xxxxxxxxxxxxxxxxxxxxxx").status()).isIn(401, 403);
+        }
+        // the real link is unaffected
+        assertThat(phoneState(phone, id).status()).isEqualTo(200);
+    }
+
+    @Test
+    void aStoreAdminCanPairWithTheirOwnDesktopButNotWithTheCashiers() throws Exception {
+        JsonNode c = create(shini.adminToken());
+        String adminPhone = login(shini.adminUsername(), STORE_ADMIN_PASSWORD);
+        poll(shini.adminToken(), c.get("pairingId").asText(), CART_A, true);
+        assertThat(pair(adminPhone, c.get("qrCode").asText()).status()).isEqualTo(200);
+        JsonNode cashierQr = create(shini.cashierToken());
+        assertThat(pair(adminPhone, cashierQr.get("qrCode").asText()).code()).isEqualTo("DIFFERENT_ACCOUNT");
+    }
+
     static final class MutableClock extends Clock {
         private Instant now = Instant.now();
 

@@ -115,6 +115,10 @@ class _MobileHomePageState extends State<MobileHomePage> {
       appBar: AppBar(
         title: const Text('ClixSell'),
         actions: [
+          const Padding(
+            padding: EdgeInsetsDirectional.only(end: 4),
+            child: Center(child: DemoBadge()),
+          ),
           IconButton(
             key: const Key('homeLogout'),
             tooltip: t.logout,
@@ -127,26 +131,27 @@ class _MobileHomePageState extends State<MobileHomePage> {
         child: ListView(
           padding: const EdgeInsets.all(AppSpacing.md),
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    t.hello(widget.user.fullName),
-                    key: const Key('homeHello'),
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const DemoBadge(),
-              ],
+            // Long names wrap to a second line instead of being cut off on small phones (seen on a
+            // Galaxy A13); the DEMO badge sits in the app bar so the greeting has the full width.
+            Text(
+              t.hello(widget.user.fullName),
+              key: const Key('homeHello'),
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                height: 1.25,
+              ),
+              maxLines: 2,
+              softWrap: true,
+              overflow: TextOverflow.ellipsis,
             ),
             if (widget.user.storeName != null)
               Text(
                 t.storeLabel(widget.user.storeName!),
                 key: const Key('homeStore'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: AppColors.textSecondary),
               ),
             const SizedBox(height: AppSpacing.md),
             ListenableBuilder(
