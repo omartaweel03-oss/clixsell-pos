@@ -100,7 +100,7 @@ function Get-CxUpdateInfo {
   $log = Join-Path $script:CxDataDir 'updates\updater.log'
   $logTail = @()
   $logReadable = $false
-  try { $logTail = @(Get-Content -LiteralPath $log -Tail 15 -Encoding UTF8 -ErrorAction Stop); $logReadable = $true } catch { }
+  try { $logTail = @(Get-Content -LiteralPath $log -Tail 15 -Encoding UTF8 -ErrorAction Stop | ForEach-Object { [string]$_ }); $logReadable = $true } catch { }
   [pscustomobject]@{
     Installed          = [bool]$cur
     Mode               = Get-CxProp $state 'mode'

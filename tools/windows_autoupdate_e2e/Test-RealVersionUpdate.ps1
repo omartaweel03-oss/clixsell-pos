@@ -351,7 +351,14 @@ try {
   # ═══ 3. production installation: updates DISABLED, nothing requested ═══
   $i = Get-Inspect
   Check (-not $i.UpdatesEnabled -and $i.Environment -eq 'production' -and -not $i.UpdaterConfigFile) "toolkit inspect: production, no updater.json, updates DISABLED (environment $($i.Environment), enabled $($i.UpdatesEnabled))"
-  Check (@(Get-LogLines | Where-Object { $_ -match 'automatic updates are DISABLED' }).Count -ge 1) 'OLD updater log: "automatic updates are DISABLED ... (no request made)" (why the owner receives nothing)'
+  # the updater logs this at its first scheduled check, after its start-up delay (default 300 s), so wait for it
+  $disDeadline = (Get-Date).AddSeconds(420); $disabled = @()
+  while ((Get-Date) -lt $disDeadline) {
+    $disabled = @(Get-LogLines | Where-Object { $_ -match 'automatic updates are DISABLED' })
+    if ($disabled.Count -ge 1) { break }
+    Start-Sleep -Seconds 10
+  }
+  Check ($disabled.Count -ge 1) 'OLD updater log: "automatic updates are DISABLED ... (no request made)" at its first check after the start-up delay (why the owner receives nothing)'
   $r = Invoke-Toolkit '2-Test-ClixSellUpdateReadiness.ps1' @()
   Check ($r.Code -eq 3 -and $r.Text -match 'OPEN_SHIFTS') "toolkit readiness: not safe while a shift is open (exit $($r.Code))"
 
@@ -361,7 +368,7 @@ try {
   $feedFiles = @(Get-ChildItem -LiteralPath (Join-Path $DemoDir 'feed') -File | ForEach-Object Name)
   Check ($feedFiles.Count -eq 3 -and -not ($feedFiles | Where-Object { $_ -like '*.key' })) "feed holds only package + manifest + signature ($($feedFiles -join ', '))"
   $man = Get-Content -Raw (Join-Path $DemoDir 'feed\clixsell-manifest.json') | ConvertFrom-Json
-  Check ($man.environment -eq 'test' -and $man.channel -eq 'test' -and [int]$man.build -eq [int]$New.build -and "$($man.url)" -like "http://127.0.0.1:$FeedPort/*") "manifest: environment test, channel test, build $($man.build), loopback URL"
+  Check ($man.environment -eq 'test' -and $man.channel -eq 'test' -and [int]$man.build -eq [int]$New.build -and "$($man.package.url)" -like "http://127.0.0.1:$FeedPort/*") "manifest: environment test, channel test, build $($man.build), loopback URL"
   $r = Invoke-Toolkit '3-New-ClixSellDemoUpdateFeed.ps1' @('-ReleaseZip', $OldReleaseZip, '-DemoDir', (Join-Path $WorkDir 'refused-feed'), '-Sequence', '1')
   Check ($r.Code -eq 3 -and $r.Text -match 'anti-downgrade') "toolkit refuses to publish a release that is not newer than the installed one (exit $($r.Code))"
   $r = Invoke-Toolkit '3-New-ClixSellDemoUpdateFeed.ps1' @('-ReleaseZip', $NewReleaseZip, '-DemoDir', $DemoDir, '-Sequence', '1', '-Port', "$FeedPort")
