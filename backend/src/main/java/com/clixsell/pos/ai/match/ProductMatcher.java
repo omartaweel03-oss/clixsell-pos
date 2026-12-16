@@ -111,6 +111,19 @@ public final class ProductMatcher {
         // a brand written in two words on the package ("Kit Kat") and in one word in the store ("KitKat"): use the
         // joined word when only the joined form is known in this store's catalogue
         joinSplitWords(qTokens, df);
+
+        // A barcode is read by the AI from the photo and can be misread. When the name on the package shares no
+        // identity word with the product that owns that barcode, the two disagree: never decide alone, show the
+        // product as a possibility and let the cashier choose.
+        boolean barcodeDisagrees = false;
+        for (int i = 0; i < out.size(); i++) {
+            Candidate c = out.get(i);
+            if (!sharesIdentity(qTokens, parsed.get(c.product().productId()).tokens())) {
+                barcodeDisagrees = true;
+                out.set(i, new Candidate(c.product(), BARCODE_NAME_CONFLICT, Level.POSSIBLE, c.reasons(),
+                        List.of("barcode and name disagree: the photo's name does not match this product")));
+            }
+        }
         String qCategory = categoryKey(r.category());
         Set<String> brandSet = new HashSet<>(brand);
 
@@ -187,7 +200,21 @@ public final class ProductMatcher {
         out.sort(Comparator.comparingInt(Candidate::score).reversed()
                 .thenComparing(c -> c.product().name().toLowerCase(Locale.ROOT)));
         List<Candidate> top = out.size() > MAX_CANDIDATES ? List.copyOf(out.subList(0, MAX_CANDIDATES)) : List.copyOf(out);
-        return new Result(outcome(top), top);
+        // the photo contradicts itself (barcode of one product, name of another): the cashier always chooses
+        Outcome o = outcome(top);
+        if (barcodeDisagrees && o == Outcome.MATCHED) o = Outcome.AMBIGUOUS;
+        return new Result(o, top);
+    }
+
+    /** Score of a barcode match whose product name disagrees with the photo (POSSIBLE, never STRONG). */
+    static final int BARCODE_NAME_CONFLICT = 60;
+
+    private static boolean sharesIdentity(List<String> qTokens, List<String> productTokens) {
+        for (String t : qTokens) {
+            if (ProductText.GENERIC.contains(t) || t.startsWith("pct")) continue;
+            if (best(t, productTokens) > 0) return true;
+        }
+        return false;
     }
 
     static Outcome outcome(List<Candidate> top) {

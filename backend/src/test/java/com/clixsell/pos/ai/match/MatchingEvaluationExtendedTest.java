@@ -173,7 +173,7 @@ class MatchingEvaluationExtendedTest {
         CASES.add(Case.one("typo", "Gilette typo", r(null, "Gilette Blue 2", "Gillette", 5.0, "pcs", null), 123));
         // barcode read from the package
         CASES.add(Case.one("barcode", "barcode only, in store", bc("7290000000120", null), 120));
-        CASES.add(Case.one("barcode", "barcode + wrong name: barcode wins", bc("7290000000106", "Some biscuits"), 106));
+        CASES.add(Case.one("barcode", "barcode + conflicting name: barcode product listed, cashier chooses", bc("7290000000106", "Some biscuits"), 106));
         CASES.add(new Case("barcode", "barcode only, not in this store", bc("5000112637922", null), NONE, Set.of()));
         // out-of-stock items are still identified (the phone shows the stock from the database)
         CASES.add(Case.one("stock", "snickers (out of stock)", r(null, "Snickers", "Mars", 50.0, "g", null), 103));

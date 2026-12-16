@@ -96,7 +96,7 @@ public final class RecognitionParser {
     }
 
     /** Removes control, zero-width and bidi-override characters, collapses spaces and cuts to {@code max}. */
-    static String clean(String s, int max) {
+    public static String clean(String s, int max) {
         if (s == null) return null;
         StringBuilder b = new StringBuilder(Math.min(s.length(), max + 8));
         for (int i = 0; i < s.length() && b.length() < max; i++) {

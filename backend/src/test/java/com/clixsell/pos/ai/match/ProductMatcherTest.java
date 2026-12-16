@@ -63,6 +63,30 @@ class ProductMatcherTest {
     }
 
     @Test
+    void misreadBarcodeOfAnotherProductIsNeverDecisiveWhenTheNameDisagrees() {
+        List<CatalogItem> c = List.of(
+                new CatalogItem(7, "Shower Gel 500ml", "2009100000505", "Personal care", "X", 9.9, 4),
+                new CatalogItem(8, "Coca-Cola 330ml", "5449000000996", "Drinks", "X", 2.5, 40));
+        // the AI read the shower-gel barcode, but the package clearly says Coca-Cola
+        Recognition r = new Recognition(true, "Coca-Cola", null, "Coca-Cola", null, 330.0, "ml", null,
+                "2009100000505", null, List.of(), "HIGH");
+        var m = ProductMatcher.match(r, c);
+        assertThat(m.outcome()).isEqualTo(Outcome.AMBIGUOUS);
+        var gel = m.candidates().stream().filter(x -> x.product().productId() == 7).findFirst().orElseThrow();
+        assertThat(gel.level()).isEqualTo(ProductMatcher.Level.POSSIBLE);
+        assertThat(gel.score()).isLessThan(ProductMatcher.STRONG);
+        assertThat(gel.conflicts()).anyMatch(s -> s.startsWith("barcode and name disagree"));
+        assertThat(m.candidates().get(0).product().productId()).isEqualTo(8);
+
+        // barcode and name agree: still decisive
+        Recognition agree = new Recognition(true, "Shower gel", null, null, null, 500.0, "ml", null,
+                "2009100000505", null, List.of(), "HIGH");
+        var ok = ProductMatcher.match(agree, c);
+        assertThat(ok.outcome()).isEqualTo(Outcome.MATCHED);
+        assertThat(ok.candidates().get(0).score()).isEqualTo(100);
+    }
+
+    @Test
     void nothingIrrelevantIsAddedToFillFiveSlots() {
         List<CatalogItem> c = List.of(p(1, "Sugar 1kg"), p(2, "Rice 1kg"), p(3, "Olive Oil 1L"), p(4, "Tea 100 bags"),
                 p(5, "Salt 500g"), p(6, "Flour 1kg"));
