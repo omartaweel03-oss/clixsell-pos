@@ -53,7 +53,7 @@ MobileAppUpdate? decideAppUpdate(
       size is! int ||
       path is! String ||
       !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha) ||
-      !path.startsWith('/api/mobile/app-update/apk')) {
+      path != '/api/mobile/app-update/apk') {
     return null;
   }
   if (code <= myVersionCode) return null;

@@ -83,6 +83,8 @@ void main() {
       () {
         expect(_decide(_offer(path: 'https://evil.example/x.apk')), isNull);
         expect(_decide(_offer(path: '/r/abc')), isNull);
+        expect(_decide(_offer(path: '/api/mobile/app-update/apk/../../r/x')), isNull);
+        expect(_decide(_offer(path: '/api/mobile/app-update/apkX')), isNull);
       },
     );
     test(
