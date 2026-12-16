@@ -11,7 +11,7 @@ loaded from the server). The phone never sees costs and never decides a price.
 | --- | --- |
 | Server connection | Enter the store server address (for example `http://192.168.1.20:8080`). **Test** checks `/api/health` and says ready, still starting, unreachable or "not a ClixSell server". |
 | Login | Store Admin or Cashier. System Admin is refused (no store). The password is never stored. The session token stays in memory only, so closing the app signs out. |
-| Home | Server status banner, desktop link status, and actions: **Scan barcode**, **Connect to desktop POS**, **Settings**. **Identify by photo** and **My product requests** are shown as *not available yet* (no fake screens). |
+| Home | Server status banner, desktop link status, and actions: **Scan barcode**, **Connect to desktop POS**, **Settings**. **Identify by photo** (enabled only when the store server reports it READY; otherwise the reason is shown). **My product requests** is shown as *not available yet* (no fake screens). |
 | Scan barcode | Camera (ML Kit, on the phone) for EAN-13, EAN-8, UPC-A, UPC-E and Code 128, flash, duplicate guard (2 s), manual entry. A desktop pairing QR code is never looked up as a product. |
 | Confirm product | Name, barcode, price and stock (no cost). Quantity 1..min(stock, 99). **Send to desktop invoice** shows the result: added, refused (stock, invoice changed, desktop busy in payment), unconfirmed, or connection lost. |
 | Connect to desktop POS | Scans the QR code shown by the desktop (**POS → phone icon → Connect mobile device**). |
@@ -57,10 +57,15 @@ The phone and the server computer must be on the same Wi-Fi/LAN. The desktop pai
 LAN addresses. If the phone cannot reach the server, the Windows firewall on the server computer may be blocking
 the port; ClixSell does not change firewall, router or network settings.
 
-## Photo identification (next phase)
+## Photo identification
 
-`lib/mobile/identify/photo_identification.dart` holds the integration points only
-(`PhotoIdentification.available = false`). There are no AI calls and no API keys in this build.
+Implemented on branch `feature/graduation-gemini-identification`; see [AI_IDENTIFICATION.md](AI_IDENTIFICATION.md).
+The phone holds no AI key and calls no AI service: it sends a resized photo, with EXIF and GPS removed,
+to the store server (`POST /api/ai/identify`). The server owns the key, asks Gemini and returns up to 5
+real products of the store. The cashier chooses one, and the normal confirmation screen and desktop
+transfer follow. Without a key on the server, the action explains why it is unavailable, and
+everything else works. Verified with automated tests and a provider test double only. **No live
+Gemini test and no physical-device photo test have been done yet.**
 
 ## Physical-device results (owner-reported)
 
