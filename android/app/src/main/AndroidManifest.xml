@@ -12,6 +12,8 @@
          photos only and keeps them in its own memory/cache, so they are removed from the final APK. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove"/>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove"/>
+    <!-- also declared by a camera dependency (found by the CI permission check): not needed either -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
     <!-- Network: ${clixsellNetworkConfig} is network_security_config (HTTPS only, the production
          build) or network_security_config_demo (the explicitly labelled DEMO / TEST build: plain HTTP
          allowed; the app itself accepts it only for private network addresses). See android/README_ANDROID.md. -->
