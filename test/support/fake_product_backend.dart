@@ -317,6 +317,26 @@ class FakeProductBackend {
     return _error(404, 'NOT_FOUND', 'Unknown Guardian path');
   }
 
+  /// GET /api/system/update-status answer. Default: the real shape when no updater has reported yet.
+  Map<String, dynamic> updateStatus = {
+    'running': {
+      'version': '1.0.1',
+      'build': 2,
+      'sourceCommit': 'abcdef1234567890abcdef1234567890abcdef12',
+      'schema': 'V10',
+      'versionDir': '1.0.1-abcdef1',
+    },
+    'installation': null,
+    'updater': null,
+    'requests': <String, dynamic>{'checkRequestedAt': null, 'postponedUntil': null},
+  };
+
+  /// true: the update-status request fails like a stopped server (503).
+  bool updateStatusDown = false;
+
+  /// The update requests the app made ('check', 'postpone:24', 'resume').
+  final List<String> updateRequests = [];
+
   /// GET /api/sync/status answer (role, storeId → body). Default: no central server set up, 3 records waiting.
   Map<String, dynamic> Function(String role, int? storeId) syncStatus =
       (role, storeId) => {
@@ -538,6 +558,35 @@ class FakeProductBackend {
     if (path == '/api/sync/status' && method == 'GET') {
       if (role == 'CASHIER') return _forbidden();
       return _json(200, syncStatus(role, storeId));
+    }
+    // Software updates (Settings): administrators only; requests only, never sources or trust.
+    if (path.startsWith('/api/system/update-status')) {
+      if (role == 'CASHIER') return _forbidden();
+      if (updateStatusDown) return _error(503, 'UNAVAILABLE', 'Server restarting');
+      if (path == '/api/system/update-status' && method == 'GET') return _json(200, updateStatus);
+      final req = <String, dynamic>{...?(updateStatus['requests'] as Map?)?.cast<String, dynamic>()};
+      if (path == '/api/system/update-status/check' && method == 'POST') {
+        updateRequests.add('check');
+        req['checkRequestedAt'] = '2026-12-16T10:00:00Z';
+        req['postponedUntil'] = null;
+        updateStatus['requests'] = req;
+        return _json(202, req);
+      }
+      if (path == '/api/system/update-status/postpone' && method == 'POST') {
+        final h = body()['hours'];
+        updateRequests.add('postpone:$h');
+        req['postponedUntil'] = '2026-12-17T10:00:00Z';
+        req['postponedBy'] = user['username'];
+        updateStatus['requests'] = req;
+        return _json(200, req);
+      }
+      if (path == '/api/system/update-status/resume' && method == 'POST') {
+        updateRequests.add('resume');
+        req['postponedUntil'] = null;
+        updateStatus['requests'] = req;
+        return _json(200, req);
+      }
+      return _error(404, 'NOT_FOUND', 'Unknown update path');
     }
     // Own store's settings (Settings → Taxes / General): Store Admin only.
     if (path == '/api/store/settings' && method == 'PUT') {

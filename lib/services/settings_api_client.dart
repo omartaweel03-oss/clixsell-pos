@@ -5,6 +5,7 @@ import '../models/store_info.dart';
 import '../models/sync_status.dart';
 import 'api_http.dart';
 import 'fx_api_client.dart';
+import 'update_api_client.dart';
 
 /// Settings screen (report Figure 3.9) → backend. The backend decides who may
 /// do what; the app only shows the cards a role can use.
@@ -25,6 +26,9 @@ class SettingsApiClient {
 
   /// V10: foreign cash rates and policies (Store Admin).
   FxApiClient get fx => FxApiClient(_http);
+
+  /// Automatic updates of the store server computer (System Admin, Store Admin).
+  UpdateApiClient get updates => UpdateApiClient(_http);
 
   Future<StoreInfo> myStore() async =>
       StoreInfo.fromJson(await _http.get('/store') as Map<String, dynamic>);

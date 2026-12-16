@@ -48,7 +48,7 @@ cd <project folder>\backend
 .\mvnw.cmd spring-boot:run
 ```
 
-(Or, with a built jar: `java -jar target\clixsell-backend-1.0.0.jar`.)
+(Or, with a built jar: `java -jar target\clixsell-backend-1.0.1.jar`.)
 Wait for `Started ClixsellBackendApplication`. Nothing else is needed: an existing database
 and its System Admin are used exactly as they are. No password is reset.
 

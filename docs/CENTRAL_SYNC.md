@@ -39,7 +39,7 @@ script created are accepted).
 ## 2. Store server key (once per installation)
 
 ```bash
-java -jar backend/target/clixsell-backend-1.0.0.jar sync-keygen /etc/clixsell/sync/store.key
+java -jar backend/target/clixsell-backend-1.0.1.jar sync-keygen /etc/clixsell/sync/store.key
 ```
 
 * Writes a **new** owner-only (600) file; never overwrites. Prints the public key and its SHA-256 fingerprint.

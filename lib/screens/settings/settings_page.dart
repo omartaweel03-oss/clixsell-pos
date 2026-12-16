@@ -8,6 +8,7 @@ import '../../theme/app_theme.dart';
 import 'settings_dialogs.dart';
 import 'fx_settings_panel.dart';
 import 'sync_status_panel.dart';
+import 'update_status_panel.dart';
 
 /// Settings screen – report Figure 3.9 (page 38), UR-M12 / SR25.
 ///
@@ -35,6 +36,7 @@ class SettingsPage extends StatelessWidget {
     required this.onOpenStores,
     required this.onSetLanguage,
     required this.onStoreSettingsSaved,
+    this.updatePollEvery = const Duration(seconds: 5),
   });
 
   final AppUser user;
@@ -49,6 +51,9 @@ class SettingsPage extends StatelessWidget {
 
   /// Called after the Store Admin saved Taxes or General (POS uses it at once).
   final ValueChanged<StoreInfo> onStoreSettingsSaved;
+
+  /// Refresh of the software-update panel while Settings is open (tests may turn the timer off).
+  final Duration updatePollEvery;
 
   bool get _isSystemAdmin => user.role == UserRole.systemAdmin;
 
@@ -193,6 +198,9 @@ class SettingsPage extends StatelessWidget {
               if (user.role != UserRole.cashier) ...[
                 const SizedBox(height: AppSpacing.xl),
                 SyncStatusPanel(api: api),
+                // automatic updates of the store server computer: real updater state, check now, postpone
+                const SizedBox(height: AppSpacing.xl),
+                UpdateStatusPanel(api: api.updates, pollEvery: updatePollEvery),
               ],
               // V10: foreign cash (Store Admin of the store only)
               if (user.role == UserRole.storeAdmin) ...[

@@ -44,7 +44,7 @@ Chromium), Linux / macOS / Git Bash. The scripts call the API on `localhost:8080
 ```bash
 cd backend && ./mvnw -q package -DskipTests && cd ..
 tools/e2e/build_web.sh   # flutter build web + a fingerprint of the sources in build/web/.clixsell_web_stamp
-CLIXSELL_E2E=1 tools/e2e/run.sh backend/target/clixsell-backend-1.0.0.jar build/web
+CLIXSELL_E2E=1 tools/e2e/run.sh backend/target/clixsell-backend-1.0.1.jar build/web
 ```
 One suite only: add its name, e.g. `... build/web reports`. Suites: api settings reports guardian full pos supplier purchase communication purchase-ui import-export.
 
