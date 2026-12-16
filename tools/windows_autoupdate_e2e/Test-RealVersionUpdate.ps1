@@ -94,7 +94,8 @@ function Wait-Outcome([int]$Mark, [int]$TimeoutSeconds = 900, [string[]]$Until =
     for ($i = $printed; $i -lt $lines.Count; $i++) { Write-Host "    updater: $($lines[$i])" }
     $printed = $lines.Count
     for ($i = $Mark; $i -lt $lines.Count; $i++) {
-      if ($lines[$i] -match $OutcomeRx) {
+      # skip the start-up repair line a (re)started updater writes before its first check ('NO_UPDATE: nothing to repair')
+      if ($lines[$i] -match $OutcomeRx -and $lines[$i] -notmatch 'nothing to repair') {
         $o = $Matches[1]
         if ($Until.Count -eq 0 -or $Until -contains $o) {
           return [pscustomobject]@{ Outcome = $o; Line = $lines[$i]; Index = $i; States = @($seen); MaxBytes = $maxBytes; TotalBytes = $total }
@@ -511,7 +512,8 @@ try {
   $o = Wait-Outcome $mark 300
   Check ($o.Outcome -eq 'POSTPONED') "updater respects the postponement: $($o.Line)"
   Check (@(Get-FeedLines | Select-Object -Skip $feedMark | Where-Object { $_ -match 'GET /clixsell-manifest.json' }).Count -eq 0) 'no feed request while postponed'
-  $us = Invoke-RestMethod "$Api/system/update-status" -Headers $sh1
+  $deadline = (Get-Date).AddSeconds(20)   # the updater reports its state to the server just after logging it
+  do { $us = Invoke-RestMethod "$Api/system/update-status" -Headers $sh1; if ((UState $us) -eq 'POSTPONED') { break }; Start-Sleep -Seconds 2 } while ((Get-Date) -lt $deadline)
   Check ((UState $us) -eq 'POSTPONED') "app shows POSTPONED (state $(UState $us))"
 
   $mark = @(Get-LogLines).Count
@@ -537,9 +539,10 @@ try {
   Check ($r.Code -eq 0) "toolkit restore: production again (exit $($r.Code))"
   $i = Get-Inspect
   Check (-not $i.UpdatesEnabled -and $i.Environment -eq 'production' -and $i.CurrentDir -eq $NewDir) "inspect: updates DISABLED, the NEW version stays installed ($($i.CurrentDir))"
-  $deadline = (Get-Date).AddSeconds(120)
+  # without updater.json the start-up delay is back to the default 300 s; DISABLED is reported at that first check
+  $deadline = (Get-Date).AddSeconds(420)
   do { Start-Sleep -Seconds 5; $us = Invoke-RestMethod "$Api/system/update-status" -Headers $sh1 } while ((UState $us) -ne 'DISABLED' -and (Get-Date) -lt $deadline)
-  Check ((UState $us) -eq 'DISABLED') "app shows DISABLED after the restore (state $(UState $us))"
+  Check ((UState $us) -eq 'DISABLED') "app shows DISABLED after the restore, at the first check after the 300 s start-up delay (state $(UState $us))"
   $r = Invoke-Toolkit '6-Stop-ClixSellDemoFeed.ps1' @('-DemoDir', $DemoDir)
   Check ($r.Code -eq 0 -and -not (Get-NetTCPConnection -LocalPort $FeedPort -State Listen -ErrorAction SilentlyContinue)) 'toolkit stopped the feed (port closed)'
   $After3 = Get-Snapshot

@@ -1,0 +1,87 @@
+# ClixSell POS - re-run ONLY the real 03d38cc -> new version update test, reusing an installer/release already built
+# by a Windows installer (TEST BUILD) run, instead of rebuilding Windows (about 70 minutes) after a test-script fix.
+# The reused release package is named by its commit; the report says which run and commit it came from.
+# Never creates a GitHub Release, never deploys, never touches any store.
+name: Real update re-test (reuses an earlier build)
+
+on:
+  push:
+    branches:
+      - feature/graduation-update-demo
+    paths:
+      - tools/windows_autoupdate_e2e/Test-RealVersionUpdate.ps1
+      - tools/graduation_update_demo/**
+      - .github/workflows/real-update-retest.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-update-retest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real-version-update:
+    name: REAL version update 03d38cc -> reused build (disposable runner)
+    runs-on: windows-2022
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read                       # only to download earlier runs' artifacts (read-only)
+    env:
+      OLD_RUN_ID: '49454617997'
+      OLD_COMMIT: '03d38cc843206f37d3fc9d3b14c5c97e75f479b4'
+      NEW_RUN_ID: '49837861480'           # Windows installer (TEST BUILD) run whose release package is reused
+      NEW_COMMIT: '7464511c338e8285088de754a8e121021296a1ad'
+    steps:
+      - name: Checkout (test script and toolkit only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+
+      - name: Download the OLD installer (03d38cc, earlier run)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell_Setup-TEST-BUILD-${{ env.OLD_COMMIT }}
+          path: ${{ runner.temp }}\old-setup
+          run-id: ${{ env.OLD_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Download the OLD release package (03d38cc, earlier run; used for the downgrade attempt)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell-ReleaseCandidate-UNSIGNED-${{ env.OLD_COMMIT }}
+          path: ${{ runner.temp }}\old-rc
+          run-id: ${{ env.OLD_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Download the NEW release package (reused from an earlier run of this branch)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell-ReleaseCandidate-UNSIGNED-${{ env.NEW_COMMIT }}
+          path: ${{ runner.temp }}\new-rc
+          run-id: ${{ env.NEW_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Real version-to-version automatic update
+        shell: pwsh
+        run: |
+          $old = @(Get-ChildItem "$env:RUNNER_TEMP\old-setup" -Recurse -Filter 'ClixSell_Setup.exe')[0].FullName
+          $oldZip = @(Get-ChildItem "$env:RUNNER_TEMP\old-rc" -Recurse -Filter 'ClixSell-*.zip')[0].FullName
+          $newZip = @(Get-ChildItem "$env:RUNNER_TEMP\new-rc" -Recurse -Filter 'ClixSell-*.zip')[0].FullName
+          Write-Host "old installer: $old ($((Get-FileHash $old -Algorithm SHA256).Hash))"
+          Write-Host "old release  : $oldZip"
+          Write-Host "new release  : $newZip ($((Get-FileHash $newZip -Algorithm SHA256).Hash)) from run $env:NEW_RUN_ID, commit $env:NEW_COMMIT"
+          pwsh -NoProfile -File tools\windows_autoupdate_e2e\Test-RealVersionUpdate.ps1 -OldInstaller $old -OldReleaseZip $oldZip -NewReleaseZip $newZip -WorkDir "$env:RUNNER_TEMP\real"
+          if ($LASTEXITCODE -ne 0) { throw 'real version update test failed' }
+
+      - name: Upload the report, logs and screenshots (no key material)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: ClixSell-RealVersionUpdate-retest-${{ github.sha }}
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}\real\E2E-*.txt
+            ${{ runner.temp }}\real\setup-*.log
+            ${{ runner.temp }}\real\logs\*.log
+            ${{ runner.temp }}\real\app-*.png

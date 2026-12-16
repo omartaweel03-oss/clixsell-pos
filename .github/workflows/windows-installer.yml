@@ -15,6 +15,10 @@ on:
       - feature/graduation-android-integration  # Android companion + desktop POS link; Windows builds and tests only (APK: android-apk.yml)
       - feature/graduation-gemini-identification  # photo identification (Gemini on the server); Windows builds and tests only
       - feature/graduation-update-demo  # in-app update status + owner demo toolkit + REAL 03d38cc -> this commit update test; builds and tests only
+    paths-ignore:                         # a fix to ONLY the real-update test/toolkit re-runs real-update-retest.yml (reuses the build)
+      - tools/windows_autoupdate_e2e/Test-RealVersionUpdate.ps1
+      - tools/graduation_update_demo/**
+      - .github/workflows/real-update-retest.yml
   workflow_dispatch: {}                   # manual runs (the button appears once this file is on the default branch)
 
 permissions:
