@@ -84,6 +84,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/system/update-status/report").permitAll()
                         // the update as the desktop app shows it; "check now" / "postpone" (never sources or trust)
                         .requestMatchers("/api/system/update-status", "/api/system/update-status/**").hasAnyRole("SYSTEM_ADMIN", "STORE_ADMIN")
+                        // Android companion update notice: the phone browser downloads the verified DEMO APK without a
+                        // login (it has no token); the version check itself needs a signed-in user
+                        .requestMatchers(HttpMethod.GET, "/api/mobile/app-update/apk").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/mobile/app-update").authenticated()
                         // A6: the customer's read-only receipt page (an unguessable link; rate-limited)
                         .requestMatchers(HttpMethod.GET, "/r/*").permitAll()
                         // Own password (Settings → Profile): admins only. Cashier passwords

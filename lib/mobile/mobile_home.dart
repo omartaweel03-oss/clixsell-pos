@@ -5,6 +5,7 @@ import '../l10n/ai_strings.dart';
 import '../l10n/pos_link_strings.dart';
 import '../models/app_user.dart';
 import '../services/api_http.dart';
+import 'app_update.dart';
 import '../services/barcode_lookup_client.dart';
 import '../services/health_api_client.dart';
 import '../state/connection_monitor.dart';
@@ -33,8 +34,11 @@ class MobileHomePage extends StatefulWidget {
     required this.onLanguage,
     required this.onLogout,
     required this.onChangeServer,
+    this.updateApi,
   });
 
+  /// Companion update notice source (tests inject a fake); defaults to the store server.
+  final MobileUpdateApi? updateApi;
   final AppUser user;
   final ApiHttp http;
   final PhoneLink link;
@@ -267,6 +271,10 @@ class _MobileHomePageState extends State<MobileHomePage> {
                       color: AppColors.danger,
                     )
                   : const SizedBox.shrink(),
+            ),
+            AppUpdateBanner(
+              api: widget.updateApi ?? MobileUpdateApiClient(widget.http),
+              serverUrl: widget.serverUrl,
             ),
             ListenableBuilder(
               listenable: widget.link,
