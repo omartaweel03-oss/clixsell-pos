@@ -5,6 +5,7 @@ import '../../models/app_user.dart';
 import '../../models/store_info.dart';
 import '../../services/settings_api_client.dart';
 import '../../theme/app_theme.dart';
+import 'ai_status_dialog.dart';
 import 'settings_dialogs.dart';
 import 'fx_settings_panel.dart';
 import 'sync_status_panel.dart';
@@ -25,7 +26,7 @@ import 'update_status_panel.dart';
 /// | Profile   | own details + change own password   | same                          |
 /// | Language  | English / العربية, remembered        | same                          |
 /// | General   | own store's address and phone       | per store → Stores page       |
-/// | AI Mobile | not available yet (Figure 3.10)     | not available yet             |
+/// | AI Mobile | photo identification status (3.10)  | per store (Store Admins)      |
 /// | Backup    | System Admin only                   | create + list backups         |
 class SettingsPage extends StatelessWidget {
   const SettingsPage({
@@ -110,6 +111,11 @@ class SettingsPage extends StatelessWidget {
       builder: (_) => BackupDialog(api: api),
     );
 
+    Future<void> aiStatus() => showDialog<void>(
+      context: context,
+      builder: (_) => AiStatusDialog(api: api.ai),
+    );
+
     final cards = <_CardData>[
       _CardData(
         'printer',
@@ -161,8 +167,10 @@ class SettingsPage extends StatelessWidget {
         Icons.phonelink_setup_outlined,
         s.setAiMobile,
         s.setAiMobileDesc,
-        note: s.notAvailableYet,
-        hint: s.aiMobileNotAvailable,
+        // Store Admin: the real photo identification state of this store server; System Admin: per store
+        onTap: _isSystemAdmin ? null : aiStatus,
+        note: _isSystemAdmin ? s.aiStoreAdminOnly : null,
+        hint: _isSystemAdmin ? s.aiStoreAdminOnlyHint : null,
       ),
       _CardData(
         'backup',

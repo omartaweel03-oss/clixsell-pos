@@ -969,10 +969,35 @@ class AppStrings {
     'Receipt printing is not part of the system yet, so there is nothing to set up.',
     'طباعة الإيصال غير موجودة في النظام بعد، لذلك لا توجد إعدادات لها.',
   );
-  String get aiMobileNotAvailable => _t(
-    'Planned for the Android app: AI Product Identification (Figure 3.10) is built there later.',
-    'مخطط لتطبيق Android: يُبنى التعرّف على المنتج بالذكاء الاصطناعي (الشكل 3.10) هناك لاحقاً.',
+  String get aiStoreAdminOnly => _t('Per store', 'لكل متجر');
+  String get aiStoreAdminOnlyHint => _t(
+    'Each Store Admin sees the photo identification status of their store server here.',
+    'مدير كل متجر يرى هنا حالة التعرف بالصورة على خادم متجره.',
   );
+  String get aiStatusTitle => _t('Photo identification (Android app)', 'التعرف بالصورة (تطبيق Android)');
+  String get aiStatusRefresh => _t('Check again', 'تحقق مجدداً');
+  String get aiStateUnreadable => _t('The status could not be read from the store server.', 'تعذّرت قراءة الحالة من خادم المتجر.');
+  String aiStatusModel(String model) => _t('Model: $model', 'النموذج: $model');
+  String get aiStatusExplain => _t(
+    'Cashiers use it in the ClixSell Android app when a barcode cannot be scanned. The AI only suggests '
+        'products of this store; prices and stock always come from the database and the cashier confirms. '
+        'The AI key is set up on the store server computer only (docs/AI_IDENTIFICATION.md); this app never '
+        'sees it. Without a key everything else works normally.',
+    'يستخدمه الكاشير في تطبيق ClixSell على Android عندما يتعذر مسح الباركود. الذكاء الاصطناعي يقترح منتجات هذا '
+        'المتجر فقط؛ السعر والمخزون من قاعدة البيانات دائماً والكاشير يؤكد. مفتاح الذكاء الاصطناعي يُضبط على جهاز '
+        'خادم المتجر فقط (docs/AI_IDENTIFICATION.md) ولا يراه هذا التطبيق. بدون مفتاح يعمل كل شيء آخر كالمعتاد.',
+  );
+  String aiStateText(String state) => switch (state) {
+    'READY' => _t('Ready on this store server.', 'جاهز على خادم هذا المتجر.'),
+    'NOT_CONFIGURED' => _t('Not set up on this store server (no AI key).', 'غير مُعدّ على خادم هذا المتجر (لا يوجد مفتاح).'),
+    'DISABLED' => _t('Turned off on this store server.', 'متوقف على خادم هذا المتجر.'),
+    'KEY_REFUSED' => _t('The AI key was refused. Correct it on the server and restart the ClixSell service.',
+        'مفتاح الذكاء الاصطناعي مرفوض. صحّحه على الخادم وأعد تشغيل خدمة ClixSell.'),
+    'TEMPORARILY_UNAVAILABLE' => _t('Temporarily unavailable (internet or AI service).', 'غير متاح مؤقتاً (الإنترنت أو خدمة الذكاء الاصطناعي).'),
+    'OFFLINE' => _t('The store server cannot be reached.', 'تعذّر الوصول إلى خادم المتجر.'),
+    'UNSUPPORTED_SERVER' => _t('This store server version has no photo identification.', 'إصدار خادم المتجر هذا لا يحوي التعرف بالصورة.'),
+    _ => _t('Unknown state: $state', 'حالة غير معروفة: $state'),
+  };
 
   // ── M5.1: stock history ──
   String get stockHistoryTitle => _t('Stock history', 'سجل حركة المخزون');

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../models/backup_info.dart';
 import '../models/store_info.dart';
 import '../models/sync_status.dart';
+import '../mobile/identify/photo_identification.dart';
 import 'api_http.dart';
 import 'fx_api_client.dart';
 import 'update_api_client.dart';
@@ -29,6 +30,9 @@ class SettingsApiClient {
 
   /// Automatic updates of the store server computer (System Admin, Store Admin).
   UpdateApiClient get updates => UpdateApiClient(_http);
+
+  /// Photo identification status of this store server (Settings → AI Mobile, Store Admin).
+  AiApi get ai => AiApiClient(_http);
 
   Future<StoreInfo> myStore() async =>
       StoreInfo.fromJson(await _http.get('/store') as Map<String, dynamic>);

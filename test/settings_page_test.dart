@@ -54,6 +54,9 @@ Future<void> _tap(WidgetTester tester, String key) async {
   await tester.pumpAndSettle();
 }
 
+String? _text(WidgetTester tester, String key) =>
+    tester.widget<Text>(find.byKey(Key(key))).data;
+
 Finder _in(String key, String text) =>
     find.descendant(of: find.byKey(Key(key)), matching: find.text(text));
 
@@ -134,9 +137,9 @@ void main() {
 
       // Not available features: clearly labelled, nothing opens.
       expect(_in('settings-printer', 'Not available yet'), findsOneWidget);
-      expect(_in('settings-aiMobile', 'Not available yet'), findsOneWidget);
+      expect(_in('settings-aiMobile', 'Not available yet'), findsNothing);
       expect(_in('settings-backup', 'System Admin only'), findsOneWidget);
-      for (final id in ['printer', 'aiMobile', 'backup']) {
+      for (final id in ['printer', 'backup']) {
         await _tap(tester, 'settings-$id');
         expect(find.byType(AlertDialog), findsNothing);
       }
@@ -472,6 +475,51 @@ void main() {
       expect(find.byKey(const Key('profileStore')), findsNothing);
     },
   );
+
+  testWidgets('AI Mobile (Store Admin): the real photo identification state of the store server', (
+    tester,
+  ) async {
+    final backend = _backend();
+    await _open(tester, backend);
+    await _tap(tester, 'settings-aiMobile');
+    expect(find.byKey(const Key('aiStatusDialog')), findsOneWidget);
+    expect(_text(tester, 'aiStatusState'), 'Not set up on this store server (no AI key).');
+    expect(find.byKey(const Key('aiStatusModel')), findsNothing);
+    expect(find.textContaining('never'), findsWidgets); // the key is never in this app
+
+    // the owner set the key up on the server: "Check again" reads the new state
+    backend.aiStatus = {'available': true, 'state': 'READY', 'model': 'gemini-test-model', 'maxImageBytes': 2000000};
+    await _tap(tester, 'aiStatusRefresh');
+    expect(_text(tester, 'aiStatusState'), 'Ready on this store server.');
+    expect(_text(tester, 'aiStatusModel'), 'Model: gemini-test-model');
+
+    for (final st in ['KEY_REFUSED', 'DISABLED', 'TEMPORARILY_UNAVAILABLE']) {
+      backend.aiStatus = {'available': false, 'state': st, 'model': null};
+      await _tap(tester, 'aiStatusRefresh');
+      expect(find.byKey(const Key('aiStatusModel')), findsNothing, reason: st);
+    }
+    expect(find.textContaining('restart'), findsNothing); // last state shown is TEMPORARILY_UNAVAILABLE
+    await _tap(tester, 'aiStatusClose');
+    expect(find.byKey(const Key('aiStatusDialog')), findsNothing);
+  });
+
+  testWidgets('AI Mobile in Arabic', (
+    tester,
+  ) async {
+    await _open(tester, _backend(), locale: const Locale('ar'));
+    await _tap(tester, 'settings-aiMobile');
+    expect(_text(tester, 'aiStatusState'), 'غير مُعدّ على خادم هذا المتجر (لا يوجد مفتاح).');
+    await _tap(tester, 'aiStatusClose');
+  });
+
+  testWidgets('AI Mobile: the System Admin (no store) sees "per store" and nothing opens', (
+    tester,
+  ) async {
+    await _open(tester, _backend(), user: 'sysadmin');
+    expect(_in('settings-aiMobile', 'Per store'), findsOneWidget);
+    await _tap(tester, 'settings-aiMobile');
+    expect(find.byKey(const Key('aiStatusDialog')), findsNothing);
+  });
 
   testWidgets('Backup: create, checked, listed; restore steps shown', (
     tester,

@@ -337,6 +337,9 @@ class FakeProductBackend {
   /// The update requests the app made ('check', 'postpone:24', 'resume').
   final List<String> updateRequests = [];
 
+  /// GET /api/ai/status answer (Store Admin / Cashier; the System Admin has no store → 403).
+  Map<String, dynamic> aiStatus = {'available': false, 'state': 'NOT_CONFIGURED', 'model': null, 'maxImageBytes': 2000000};
+
   /// GET /api/sync/status answer (role, storeId → body). Default: no central server set up, 3 records waiting.
   Map<String, dynamic> Function(String role, int? storeId) syncStatus =
       (role, storeId) => {
@@ -537,6 +540,11 @@ class FakeProductBackend {
     if (path == '/api/auth/logout') {
       _sessions.remove(_token(request));
       return http.Response('', 204);
+    }
+
+    if (path == '/api/ai/status' && method == 'GET') {
+      if (role == 'SYSTEM_ADMIN') return _forbidden();
+      return _json(200, aiStatus);
     }
 
     // Own account security status (Settings warning): administrators only.
