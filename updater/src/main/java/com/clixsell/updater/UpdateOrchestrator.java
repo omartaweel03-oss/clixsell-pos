@@ -165,11 +165,20 @@ public final class UpdateOrchestrator {
             throw new UpdateRejected(UpdateRejected.Code.PREVIOUSLY_FAILED, m.versionDir() + " already failed on this computer");
         }
         log.accept("update available: " + installed.versionDir() + " -> " + m.versionDir() + " (sequence " + m.sequence() + ")");
+        target = new String[] {installed.versionDir(), m.version(), String.valueOf(m.build()), m.versionDir()};
+        emit("AVAILABLE", "signed update verified: " + m.versionDir(), null, null);
         Files.createDirectories(layout.downloads());
         if (Files.getFileStore(layout.downloads()).getUsableSpace() < m.packageSize() * 4 + 200L * 1024 * 1024) {
             throw new UpdateRejected(UpdateRejected.Code.DISK_SPACE, "not enough free disk space for the update");
         }
-        Path zip = downloader.download(m.packageUrl(), layout.downloads().resolve(m.packageFile()), m.packageSize(), m.packageSha256());
+        downloader.onProgress((d, s) -> emit("DOWNLOADING", "downloading " + m.packageFile(), d, s));
+        Path zip;
+        try {
+            zip = downloader.download(m.packageUrl(), layout.downloads().resolve(m.packageFile()), m.packageSize(), m.packageSha256());
+        } finally {
+            downloader.onProgress(null);
+        }
+        emit("VERIFYING", "package SHA-256 matches the signed manifest; checking every file", m.packageSize(), m.packageSize());
         PackageStager.stage(zip, layout.versions(), m);
         log.accept("downloaded and verified " + m.versionDir());
 
@@ -556,7 +565,44 @@ public final class UpdateOrchestrator {
         Entry n = e.with(p, message, now());
         journal.write(n);
         log.accept(p + ": " + message);
+        if (!p.isFinal()) emit("INSTALLING", p.name(), null, null);   // the server may be stopped: best effort only
         return n;
+    }
+
+    // ── live status for the desktop app (display only; never changes what the update does) ──
+    private volatile java.util.function.Consumer<java.util.Map<String, Object>> status = s -> { };
+    /** fromVersionDir, toVersion, toBuild, toVersionDir of the update in progress (null = none yet). */
+    private volatile String[] target;
+
+    /** Sets where live status goes (the updater service: the store server's update-status report). */
+    public UpdateOrchestrator onStatus(java.util.function.Consumer<java.util.Map<String, Object>> sink) {
+        this.status = sink == null ? s -> { } : sink;
+        return this;
+    }
+
+    /** The update this attempt was about (for the final report), or null. */
+    String[] target() {
+        return target;
+    }
+
+    private void emit(String state, String detail, Long done, Long total) {
+        try {
+            java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("state", state);
+            m.put("detail", detail);
+            String[] t = target;
+            if (t != null) {
+                m.put("fromVersionDir", t[0]);
+                m.put("toVersion", t[1]);
+                m.put("toBuild", Long.parseLong(t[2]));
+                m.put("toVersionDir", t[3]);
+            }
+            if (done != null) m.put("downloadedBytes", done);
+            if (total != null) m.put("totalBytes", total);
+            status.accept(m);
+        } catch (RuntimeException ignored) {
+            // display only
+        }
     }
 
     private Result done(Outcome o, String detail) {

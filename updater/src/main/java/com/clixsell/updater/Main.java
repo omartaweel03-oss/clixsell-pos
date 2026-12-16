@@ -291,7 +291,7 @@ public final class Main {
         ServiceLoop loop = new ServiceLoop(() -> {
             UpdaterConfig cfg = UpdaterConfig.read(layout.dataDir());
             return new ServiceLoop.Settings(cfg.updatesEnabled(), cfg.environment(), cfg.checkInterval(), cfg.initialDelay(), cfg.deferredRetry(),
-                    () -> orchestrator(layout, cfg, log));
+                    () -> orchestrator(layout, cfg, log), new StatusReporter.Http(cfg.localServer(), layout.gateToken()));
         }, log, new java.util.Random());
         Thread main = Thread.currentThread();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {

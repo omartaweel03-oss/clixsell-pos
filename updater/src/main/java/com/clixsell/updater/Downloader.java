@@ -123,13 +123,20 @@ public final class Downloader {
                     append ? StandardOpenOption.APPEND : StandardOpenOption.TRUNCATE_EXISTING)) {
                 byte[] buf = new byte[64 * 1024];
                 long total = have;
+                long lastReport = 0;
                 int n;
+                progress.bytes(total, size);
                 while ((n = in.read(buf)) > 0) {
                     total += n;
                     if (total > size) {
                         throw new UpdateRejected(UpdateRejected.Code.SIZE_MISMATCH, "the server sent more than the signed " + size + " bytes");
                     }
                     out.write(buf, 0, n);
+                    long t = System.nanoTime();
+                    if (t - lastReport > 1_000_000_000L || total == size) {   // at most once a second: real bytes written
+                        lastReport = t;
+                        progress.bytes(total, size);
+                    }
                 }
             }
         } catch (UpdateRejected e) {
@@ -137,6 +144,25 @@ public final class Downloader {
             throw e;
         }
         if (Files.size(partial) < size) throw new IOException("connection ended early");
+    }
+
+    /** Download progress (bytes really written to the .partial file so far, of the signed size). Display only. */
+    public interface Progress {
+        void bytes(long done, long total);
+    }
+
+    private volatile Progress progress = (d, s) -> { };
+
+    /** Sets where download progress goes (the updater's status report); never affects the download itself. */
+    public Downloader onProgress(Progress p) {
+        this.progress = p == null ? (d, s) -> { } : (d, s) -> {
+            try {
+                p.bytes(d, s);
+            } catch (RuntimeException ignored) {
+                // display only
+            }
+        };
+        return this;
     }
 
     private static HttpRequest.Builder request(URI uri) {
