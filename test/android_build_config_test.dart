@@ -30,7 +30,8 @@ void main() {
   );
 
   test(
-    'Gradle: DEMO is opt-in, separately identified, and signing is the debug (test) key only',
+    'Gradle: DEMO is opt-in, separately identified, and signing is a TEST key only '
+    '(debug key, or the persistent TEST keystore taken from environment variables)',
     () {
       final gradle = read('android/app/build.gradle.kts');
       expect(gradle, contains('clixsellDemo'));
@@ -38,8 +39,38 @@ void main() {
       expect(gradle, contains('ClixSell DEMO'));
       expect(gradle, contains('network_security_config_demo'));
       expect(gradle, contains('TEST SIGNING ONLY'));
-      expect(gradle, isNot(contains('storePassword')));
-      expect(gradle, isNot(contains('keyPassword')));
+      // signing secrets may only come from the environment (CI secrets / the owner's shell), never be written here
+      for (final line in gradle.split('\n')) {
+        final t = line.trim();
+        if (t.startsWith('storePassword') || t.startsWith('keyPassword')) {
+          expect(
+            t,
+            anyOf(
+              'storePassword = testKeystorePassword',
+              'keyPassword = testKeyPassword',
+            ),
+          );
+        }
+        if (t.startsWith('storeFile')) {
+          expect(t, 'storeFile = file(testKeystorePath!!)');
+        }
+      }
+      for (final v in [
+        'testKeystorePath',
+        'testKeystorePassword',
+        'testKeyAlias',
+        'testKeyPassword',
+      ]) {
+        expect(
+          RegExp(
+            'val $v: String\\? = System\\.getenv\\("CLIXSELL_ANDROID_TEST_',
+          ).hasMatch(gradle),
+          isTrue,
+          reason: '$v must be read from an environment variable',
+        );
+      }
+      // the TEST key is only for the DEMO build; the production-configuration build keeps the debug key
+      expect(gradle, contains('val useTestKeystore = clixsellDemo &&'));
       expect(
         Directory('android').listSync(recursive: true).where((f) {
           final n = f.path.toLowerCase();
