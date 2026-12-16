@@ -10,6 +10,7 @@ on:
     branches:
       - feature/graduation-android-integration   # graduation Android companion; builds and tests only
       - feature/graduation-gemini-identification  # photo identification (Gemini on the server); builds and tests only
+      - feature/graduation-update-demo  # version 1.0.1+2 (versionCode 2); builds and tests only
   workflow_dispatch: {}
 
 permissions:
