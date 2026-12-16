@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - feature/graduation-android-integration   # graduation Android companion; builds and tests only
+      - feature/graduation-gemini-identification  # photo identification (Gemini on the server); builds and tests only
   workflow_dispatch: {}
 
 permissions:
