@@ -2,7 +2,10 @@
 # Builds the Android companion app from the pushed commit, runs analyze and all Flutter tests, verifies the
 # APK (permissions, network configuration, label, no secrets) and uploads it as a workflow ARTIFACT.
 # It never creates a GitHub Release, never publishes to any store and never uses a production signing key:
-# the APK is signed with a throw-away debug key generated on the runner (TEST SIGNING ONLY).
+# DEMO APKs are signed with the owner's PERSISTENT TEST keystore when its repository secrets exist (so a newer DEMO
+# APK updates an older one in place), otherwise with a throw-away debug key generated on the runner. Both are TEST
+# SIGNING ONLY. The upgrade job proves install/upgrade/downgrade/signature behaviour on an emulator with a disposable
+# keystore created inside the job.
 name: Android APK (TEST/DEMO BUILD)
 
 on:
@@ -11,6 +14,7 @@ on:
       - feature/graduation-android-integration   # graduation Android companion; builds and tests only
       - feature/graduation-gemini-identification  # photo identification (Gemini on the server); builds and tests only
       - feature/graduation-update-demo  # version 1.0.1+2 (versionCode 2); builds and tests only
+      - feature/graduation-autonomous-completion  # persistent TEST signing, update notice; builds and tests only
   workflow_dispatch: {}
 
 permissions:
@@ -67,12 +71,37 @@ jobs:
       - name: flutter test (all, incl. mobile companion and desktop pairing tests)
         run: flutter test
 
-      - name: Build DEMO APK (release mode, test signing, local HTTP allowed on private networks only)
+      - name: Persistent TEST keystore (optional; only when the owner has added the repository secrets)
+        env:
+          KEYSTORE_B64: ${{ secrets.CLIXSELL_ANDROID_TEST_KEYSTORE_B64 }}
         run: |
+          set -euo pipefail
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            umask 077
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/clixsell-android-test.p12"
+            echo "CLIXSELL_ANDROID_TEST_KEYSTORE=$RUNNER_TEMP/clixsell-android-test.p12" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=persistent-test" >> "$GITHUB_ENV"
+            echo "signing: persistent TEST keystore from the repository secrets (content not printed)"
+          else
+            echo "SIGNING_MODE=throwaway-debug" >> "$GITHUB_ENV"
+            echo "signing: no TEST keystore secret configured -> throw-away debug key of this runner (no in-place updates)"
+          fi
+
+      - name: Build DEMO APK (release mode, test signing, local HTTP allowed on private networks only)
+        env:
+          CLIXSELL_ANDROID_TEST_KEYSTORE_PASSWORD: ${{ secrets.CLIXSELL_ANDROID_TEST_KEYSTORE_PASSWORD }}
+          CLIXSELL_ANDROID_TEST_KEY_PASSWORD: ${{ secrets.CLIXSELL_ANDROID_TEST_KEY_PASSWORD }}
+          CLIXSELL_ANDROID_TEST_KEY_ALIAS: ${{ secrets.CLIXSELL_ANDROID_TEST_KEY_ALIAS }}
+        run: |
+          code=$(sed -n 's/^version: *[0-9.]*+\([0-9]*\).*/\1/p' pubspec.yaml)
+          [ -n "$code" ] || { echo "no build number in pubspec.yaml"; exit 1; }
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
           flutter build apk --release \
             --android-project-arg=clixsellDemo=true \
             --dart-define=CLIXSELL_DEMO=true \
-            --dart-define=CLIXSELL_BUILD=${GITHUB_SHA::12}
+            --dart-define=CLIXSELL_BUILD=${GITHUB_SHA::12} \
+            --dart-define=CLIXSELL_VERSION_CODE=$code
+          rm -f "$RUNNER_TEMP/clixsell-android-test.p12"
 
       - name: Build production-configuration APK (HTTPS only) to prove the strict network config compiles
         run: |
@@ -83,6 +112,8 @@ jobs:
           cp "$RUNNER_TEMP/demo/app-release.apk" build/app/outputs/flutter-apk/app-release.apk
 
       - name: Verify the APKs (manifest, permissions, network config, signing, no secrets)
+        env:
+          EXPECTED_CERT: ${{ vars.CLIXSELL_ANDROID_TEST_CERT_SHA256 }}
         run: |
           set -euo pipefail
           aapt="$ANDROID_HOME/build-tools/36.0.0/aapt2"
@@ -123,7 +154,17 @@ jobs:
           "$aapt" dump xmltree "$demo" --file "$df" | tee demo-net.txt
           grep -q "cleartextTrafficPermitted.*=true" demo-net.txt
           "$apksigner" verify --print-certs "$demo" | tee demo-cert.txt
-          grep -q "CN=Android Debug" demo-cert.txt   # TEST SIGNING ONLY (throw-away debug key from this runner)
+          if [ "$SIGNING_MODE" = "persistent-test" ]; then
+            grep -q "CN=ClixSell DEMO TEST" demo-cert.txt || { echo "the TEST keystore certificate must be CN=ClixSell DEMO TEST"; exit 1; }
+            if [ -n "${EXPECTED_CERT:-}" ]; then
+              got=$(sed -n 's/.*certificate SHA-256 digest: //p' demo-cert.txt | head -1)
+              want=$(echo "$EXPECTED_CERT" | tr -d ': ' | tr 'A-F' 'a-f')
+              [ "$got" = "$want" ] || { echo "APK certificate $got is not the owner's TEST certificate $want"; exit 1; }
+            fi
+          else
+            grep -q "CN=Android Debug" demo-cert.txt   # TEST SIGNING ONLY (throw-away debug key from this runner)
+          fi
+          "$apksigner" verify --print-certs "$strict" | grep -q "CN=Android Debug"   # never the TEST key
           # no secrets inside the APK
           unzip -o -q "$demo" -d apk-unpacked
           if grep -rIl -E "AIza[0-9A-Za-z_-]{35}|BEGIN (RSA |EC )?PRIVATE KEY|GEMINI_API_KEY=|sk-[A-Za-z0-9]{32}" apk-unpacked; then
@@ -134,10 +175,20 @@ jobs:
           mkdir -p dist
           cp "$demo" dist/ClixSell_Android_DEMO_TEST.apk
           (cd dist && sha256sum ClixSell_Android_DEMO_TEST.apk > ClixSell_Android_DEMO_TEST.apk.sha256)
+          # update-notice description read by the store server (/api/mobile/app-update) when the owner copies both files
+          vname=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" demo-badging.txt | head -1)
+          vcode=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" demo-badging.txt | head -1)
+          [ "$vcode" = "$VERSION_CODE" ] || { echo "APK versionCode $vcode differs from pubspec $VERSION_CODE"; exit 1; }
+          cert=$(sed -n 's/.*certificate SHA-256 digest: //p' demo-cert.txt | head -1)
+          apksha=$(cut -d' ' -f1 dist/ClixSell_Android_DEMO_TEST.apk.sha256)
+          size=$(stat -c %s dist/ClixSell_Android_DEMO_TEST.apk)
+          printf '{"file":"ClixSell_Android_DEMO_TEST.apk","applicationId":"com.clixsell.clixsell_pos.demo","versionName":"%s","versionCode":%s,"sha256":"%s","size":%s,"certificateSha256":"%s","signing":"%s","commit":"%s"}\n' \
+            "$vname" "$vcode" "$apksha" "$size" "$cert" "$SIGNING_MODE" "$GITHUB_SHA" > dist/clixsell-mobile-update.json
+          cat dist/clixsell-mobile-update.json
           cat > dist/README_TEST_BUILD.txt <<EOF
           ClixSell POS Android companion - TEST/DEMO BUILD
           commit: ${GITHUB_SHA}
-          Signed with a throw-away DEBUG key (test signing only). Not for production, not for any store.
+          Signing: ${SIGNING_MODE} (test signing only). Not for production, not for any store.
           DEMO: plain HTTP is allowed only to private-network (LAN) server addresses; production builds use HTTPS only.
           Android 7.0 (API 24) or newer.
           EOF
@@ -149,3 +200,95 @@ jobs:
           path: dist/
           retention-days: 30
           if-no-files-found: error
+
+  upgrade-test:
+    # Proves Android's real install/upgrade rules for the DEMO APK on an EMULATOR, with a DISPOSABLE TEST keystore
+    # created inside this job (never stored, never uploaded): same key + higher versionCode = in-place upgrade that
+    # keeps the app's data; lower versionCode = refused; different key = refused.
+    name: Android upgrade / downgrade / signature test (emulator, disposable TEST key)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Java 17 (Android Gradle Plugin)
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00   # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Flutter ${{ env.FLUTTER_TAG }} (pinned commit)
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_TAG" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          head=$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)
+          [ "$head" = "$FLUTTER_COMMIT" ] || { echo "Flutter tag $FLUTTER_TAG is $head, expected $FLUTTER_COMMIT"; exit 1; }
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Android SDK packages
+        run: |
+          sm="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sm" --licenses > /dev/null || true
+          "$sm" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          flutter config --no-analytics --android-sdk "$ANDROID_HOME"
+          flutter pub get --enforce-lockfile
+
+      - name: Disposable TEST keystores (A = the "owner" key, B = another key); random password, never printed
+        run: |
+          set -euo pipefail
+          umask 077
+          pw=$(head -c 24 /dev/urandom | base64 | tr -d '\n')
+          echo "::add-mask::$pw"
+          echo "KS_PW=$pw" >> "$GITHUB_ENV"
+          for k in A B; do
+            KP="$pw" keytool -genkeypair -keystore "$RUNNER_TEMP/test-$k.p12" -storetype PKCS12 -alias clixsell-test \
+              -keyalg RSA -keysize 3072 -validity 365 -dname "CN=ClixSell DEMO TEST disposable $k, O=ClixSell CI" \
+              -storepass:env KP -keypass:env KP -noprompt
+          done
+
+      - name: Build DEMO APKs versionCode N and N+1 with key A; re-sign N+1 with key B
+        run: |
+          set -euo pipefail
+          code=$(sed -n 's/^version: *[0-9.]*+\([0-9]*\).*/\1/p' pubspec.yaml)
+          export CLIXSELL_ANDROID_TEST_KEYSTORE="$RUNNER_TEMP/test-A.p12" CLIXSELL_ANDROID_TEST_KEY_ALIAS=clixsell-test
+          export CLIXSELL_ANDROID_TEST_KEYSTORE_PASSWORD="$KS_PW" CLIXSELL_ANDROID_TEST_KEY_PASSWORD="$KS_PW"
+          mkdir -p "$RUNNER_TEMP/apks"
+          for n in "$code" "$((code + 1))"; do
+            flutter build apk --release --target-platform android-x64 --android-project-arg=clixsellDemo=true \
+              --dart-define=CLIXSELL_DEMO=true --dart-define=CLIXSELL_VERSION_CODE=$n --build-number=$n
+            cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/apks/v$n.apk"
+          done
+          as="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          cp "$RUNNER_TEMP/apks/v$((code + 1)).apk" "$RUNNER_TEMP/apks/other-key.apk"
+          KP="$KS_PW" "$as" sign --ks "$RUNNER_TEMP/test-B.p12" --ks-pass env:KP --ks-key-alias clixsell-test "$RUNNER_TEMP/apks/other-key.apk"
+          for f in v$code v$((code + 1)) other-key; do echo "== $f"; "$as" verify --print-certs "$RUNNER_TEMP/apks/$f.apk" | grep -E "DN:|SHA-256"; done
+          rm -f "$RUNNER_TEMP"/test-*.p12
+          echo "OLD_APK=$RUNNER_TEMP/apks/v$code.apk" >> "$GITHUB_ENV"
+          echo "NEW_APK=$RUNNER_TEMP/apks/v$((code + 1)).apk" >> "$GITHUB_ENV"
+
+      - name: Enable KVM (hardware acceleration for the emulator)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install / upgrade / downgrade / signature test on an Android 14 emulator
+        uses: ReactiveCircus/android-emulator-runner@e93c997dcab69054e999e3924af3d21c4a736e13   # v2.9.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash tools/android_upgrade_test/run-upgrade-test.sh "$OLD_APK" "$NEW_APK" "$RUNNER_TEMP/apks/other-key.apk" "$RUNNER_TEMP/upgrade-out"
+
+      - name: Upload the report and screenshots (no key material)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: ClixSell-AndroidUpgrade-${{ github.sha }}
+          retention-days: 30
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/upgrade-out/

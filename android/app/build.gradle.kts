@@ -10,6 +10,25 @@ plugins {
 // that allows plain HTTP. Without it the APK is HTTPS only.
 val clixsellDemo = (project.findProperty("clixsellDemo") as String?) == "true"
 
+// Persistent TEST/DEMO signing (optional). When all four variables are set, DEMO release builds are signed with
+// the owner's persistent TEST keystore, so a newer DEMO APK installs OVER an older one (Android requires the same
+// signing certificate). The keystore and passwords come from the environment only (GitHub Actions secrets or the
+// owner's own shell); nothing is stored in the repository and nothing is printed. Without them, the Android debug
+// key of the build machine is used (TEST SIGNING ONLY; it changes per CI runner, so no in-place updates).
+// The production-configuration (non-DEMO) build is never signed with the TEST key.
+val testKeystorePath: String? = System.getenv("CLIXSELL_ANDROID_TEST_KEYSTORE")?.takeIf { it.isNotBlank() }
+val testKeystorePassword: String? = System.getenv("CLIXSELL_ANDROID_TEST_KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() }
+val testKeyAlias: String? = System.getenv("CLIXSELL_ANDROID_TEST_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val testKeyPassword: String? = System.getenv("CLIXSELL_ANDROID_TEST_KEY_PASSWORD")?.takeIf { it.isNotEmpty() }
+val useTestKeystore = clixsellDemo && testKeystorePath != null && testKeystorePassword != null &&
+    testKeyAlias != null && testKeyPassword != null
+if (clixsellDemo && testKeystorePath != null && !useTestKeystore) {
+    throw GradleException("CLIXSELL_ANDROID_TEST_KEYSTORE is set but its password/alias variables are incomplete")
+}
+if (useTestKeystore && !file(testKeystorePath!!).isFile) {
+    throw GradleException("CLIXSELL_ANDROID_TEST_KEYSTORE does not point to a keystore file")
+}
+
 android {
     namespace = "com.clixsell.clixsell_pos"
     compileSdk = flutter.compileSdkVersion
@@ -44,15 +63,27 @@ android {
         }
     }
 
+    signingConfigs {
+        if (useTestKeystore) {
+            create("clixsellTest") {
+                storeFile = file(testKeystorePath!!)
+                storePassword = testKeystorePassword
+                keyAlias = testKeyAlias
+                keyPassword = testKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             // Developer builds (flutter run): the demo network rules, like the DEMO build.
             manifestPlaceholders["clixsellNetworkConfig"] = "network_security_config_demo"
         }
         release {
-            // TEST SIGNING ONLY: the Android debug key (no production key exists in this project;
-            // not for the Play Store or any commercial distribution).
-            signingConfig = signingConfigs.getByName("debug")
+            // TEST SIGNING ONLY (no production key exists in this project; not for the Play Store or any
+            // commercial distribution): the persistent TEST keystore for DEMO builds when configured, otherwise
+            // the Android debug key.
+            signingConfig = signingConfigs.getByName(if (useTestKeystore) "clixsellTest" else "debug")
         }
     }
 }
