@@ -38,6 +38,38 @@ function Get-CxSha256([string]$Path) {
   } finally { $st.Dispose() }
 }
 
+# The demo work folder must be a dedicated folder: never a drive root, the user profile, Documents/Desktop/Downloads
+# themselves or a Windows/ClixSell system folder. The toolkit only ever deletes inside <DemoDir>\feed and <DemoDir>\work.
+function Assert-CxDemoDir([string]$Path) {
+  $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+  $bad = @([IO.Path]::GetPathRoot($full).TrimEnd('\'), $env:USERPROFILE, [Environment]::GetFolderPath('MyDocuments'),
+    [Environment]::GetFolderPath('Desktop'), (Join-Path $env:USERPROFILE 'Downloads'), $env:SystemRoot, $env:ProgramFiles,
+    ${env:ProgramFiles(x86)}, $env:ProgramData, (Join-Path $env:ProgramData 'ClixSell')) | Where-Object { $_ } |
+    ForEach-Object { $_.TrimEnd('\') }
+  if ($bad -contains $full) { throw "DemoDir must be a dedicated folder (for example Documents\ClixSellUpdateDemo), not $full" }
+  foreach ($sys in @($env:SystemRoot, $env:ProgramFiles, (Join-Path $env:ProgramData 'ClixSell'))) {
+    if ($sys -and $full.StartsWith($sys.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "DemoDir must not be inside $sys" }
+  }
+  return $full
+}
+
+# Limits a private key file to the current user (+ SYSTEM) and verifies it: no other account may read it.
+function Protect-CxPrivateKey([string]$Path) {
+  $me = [Security.Principal.WindowsIdentity]::GetCurrent()
+  & icacls.exe $Path /inheritance:r /grant:r "$($me.Name):(R,W)" /grant:r '*S-1-5-18:(F)' | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "icacls could not protect $Path (exit $LASTEXITCODE)" }
+  Test-CxPrivateKeyAcl $Path
+}
+function Test-CxPrivateKeyAcl([string]$Path) {
+  $meSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $allowed = @($meSid, 'S-1-5-18', 'S-1-5-32-544')   # me, SYSTEM, Administrators
+  $acl = Get-Acl -LiteralPath $Path
+  $others = @($acl.Access | Where-Object { $_.AccessControlType -eq 'Allow' } | ForEach-Object {
+      try { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$($_.IdentityReference)" }
+    } | Where-Object { $allowed -notcontains $_ })
+  if ($others.Count) { throw "the private key $Path is readable by other accounts ($($others -join ', ')); run the script again after fixing it" }
+}
+
 function Write-CxUtf8([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false)) }
 
 # The version folder "current" points to (e.g. 1.0.0-03d38cc), or $null.

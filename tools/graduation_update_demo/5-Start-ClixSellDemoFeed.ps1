@@ -13,6 +13,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ClixSellUpdateDemo.Common.ps1')
+$DemoDir = Assert-CxDemoDir $DemoDir
 $feed = Join-Path $DemoDir 'feed'
 $pidFile = Join-Path $DemoDir 'feed.pid'
 $log = Join-Path $DemoDir 'feed.log'

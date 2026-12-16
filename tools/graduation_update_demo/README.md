@@ -29,3 +29,17 @@ installation does not accept it. Full Arabic step-by-step: ClixSell_Graduation_U
 Undo at any time: `Restore-ClixSellProductionUpdates.ps1` as administrator. To do the same by hand, delete
 `C:\ProgramData\ClixSell\config\updater.json` and `update-test-trust.json`, then run
 `Restart-Service ClixSellUpdater`.
+
+## Guided menu (recommended)
+
+`ClixSell-UpdateDemo.ps1` shows one numbered menu (inspect, verify downloads, prepare feed, enable TEST updates,
+start, monitor, verify, stop feed, restore). Each choice is labelled `[READ-ONLY]`, `[YOUR FOLDER ONLY]` or
+`[CHANGES SYSTEM]`; system-changing choices need an administrator PowerShell and typing `YES`. The published
+SHA-256 values of the tested release (ClixSell-1.0.1-7464511.zip) and of the old installer (03d38cc) are built in,
+and the feed script refuses a package with another SHA-256 before signing anything.
+
+    powershell -ExecutionPolicy Bypass -File .\ClixSell-UpdateDemo.ps1
+
+Safety: the demo folder must be a dedicated folder (never a drive root, the profile, Documents itself, Program
+Files or ProgramData\ClixSell); the toolkit deletes only inside `<DemoDir>\feed` and `<DemoDir>\work`; the TEST
+private key is limited to your account and checked on every run.

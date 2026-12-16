@@ -15,6 +15,8 @@
 .PARAMETER ReleaseZip   The release package of the NEWER version (ClixSell-<version>-<commit>.zip, e.g. ClixSell-1.0.1-abcdef1.zip).
 .PARAMETER DemoDir      Work folder (default: Documents\ClixSellUpdateDemo).
 .PARAMETER Sequence     Must be higher than any sequence this computer installed before (start with 1).
+.PARAMETER ExpectedSha256  The SHA-256 of the release package as published in the CI report. When given, the package is
+                           refused BEFORE anything is signed if it differs (a damaged or wrong download is never signed).
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\3-New-ClixSellDemoUpdateFeed.ps1 -ReleaseZip "$HOME\Downloads\rc\ClixSell-1.0.1-abcdef1.zip"
 #>
@@ -24,13 +26,25 @@ param(
   [string]$DemoDir = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'ClixSellUpdateDemo'),
   [long]$Sequence = 1,
   [int]$Port = 18765,
-  [int]$ValidDays = 7
+  [int]$ValidDays = 7,
+  [string]$ExpectedSha256 = ''
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ClixSellUpdateDemo.Common.ps1')
 
 if (-not (Test-Path -LiteralPath $ReleaseZip)) { throw "release package not found: $ReleaseZip" }
 $ReleaseZip = (Resolve-Path -LiteralPath $ReleaseZip).Path
+$DemoDir = Assert-CxDemoDir $DemoDir
+if ($ExpectedSha256) {
+  $got = Get-CxSha256 $ReleaseZip
+  if ($got -ne $ExpectedSha256.Trim().ToLowerInvariant()) {
+    Write-CxBad "the release package SHA-256 is $got, expected $ExpectedSha256. Download it again; nothing was signed."
+    exit 2
+  }
+  Write-CxOk "release package SHA-256 matches the published value ($got)"
+} else {
+  Write-CxWarn 'no -ExpectedSha256 given: compare the SHA-256 printed below with the published one before the demo'
+}
 $keys = Join-Path $DemoDir 'keys'
 $feed = Join-Path $DemoDir 'feed'
 $work = Join-Path $DemoDir 'work'
@@ -44,13 +58,14 @@ Write-CxInfo "$($t.VersionDir): $($t.Jar)"
 
 Write-CxTitle '1. TEST signing key'
 if ((Test-Path -LiteralPath $priv) -and (Test-Path -LiteralPath $trust)) {
-  Write-CxOk 'existing TEST key pair kept (the installation trusts this public key)'
+  Test-CxPrivateKeyAcl $priv
+  Write-CxOk 'existing TEST key pair kept (the installation trusts this public key; private key readable by you only)'
 } else {
   $r = Invoke-CxUpdater @('keygen', '--environment', 'test', '--private', $priv, '--trust', $trust)
   $r.Output | ForEach-Object { Write-CxInfo $_ }
   if ($r.ExitCode -ne 0) { throw 'keygen failed' }
   # the private key: readable by this Windows account only (and SYSTEM)
-  & icacls.exe $priv /inheritance:r /grant:r "$($env:USERDOMAIN)\$($env:USERNAME):(R,W)" /grant:r 'SYSTEM:(F)' | Out-Null
+  try { Protect-CxPrivateKey $priv } catch { Remove-Item -LiteralPath $priv, $trust -Force -ErrorAction SilentlyContinue; throw }
   Write-CxOk 'TEST key pair created (private key protected; NEVER share it, NEVER put it in ClixSell or GitHub)'
 }
 $trustJson = Get-Content -Raw -LiteralPath $trust

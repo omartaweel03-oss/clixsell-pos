@@ -372,8 +372,14 @@ try {
   Check ($man.environment -eq 'test' -and $man.channel -eq 'test' -and [int]$man.build -eq [int]$New.build -and "$($man.package.url)" -like "http://127.0.0.1:$FeedPort/*") "manifest: environment test, channel test, build $($man.build), loopback URL"
   $r = Invoke-Toolkit '3-New-ClixSellDemoUpdateFeed.ps1' @('-ReleaseZip', $OldReleaseZip, '-DemoDir', (Join-Path $WorkDir 'refused-feed'), '-Sequence', '1')
   Check ($r.Code -eq 3 -and $r.Text -match 'anti-downgrade') "toolkit refuses to publish a release that is not newer than the installed one (exit $($r.Code))"
-  $r = Invoke-Toolkit '3-New-ClixSellDemoUpdateFeed.ps1' @('-ReleaseZip', $NewReleaseZip, '-DemoDir', $DemoDir, '-Sequence', '1', '-Port', "$FeedPort")
-  Must ($r.Code -eq 0) 'feed prepared again for the real update (same key kept)'
+  $shaDir = Join-Path $WorkDir 'sha-feed'
+  $r = Invoke-Toolkit '3-New-ClixSellDemoUpdateFeed.ps1' @('-ReleaseZip', $NewReleaseZip, '-DemoDir', $shaDir, '-Sequence', '1', '-ExpectedSha256', ('0' * 64))
+  Check ($r.Code -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $shaDir 'feed\clixsell-manifest.json.sig'))) "toolkit refuses a package whose SHA-256 is not the published one, before signing anything (exit $($r.Code))"
+  $r = Invoke-Toolkit '3-New-ClixSellDemoUpdateFeed.ps1' @('-ReleaseZip', $NewReleaseZip, '-DemoDir', $DemoDir, '-Sequence', '1', '-Port', "$FeedPort", '-ExpectedSha256', (Sha $NewReleaseZip))
+  Must ($r.Code -eq 0 -and $r.Text -match 'SHA-256 matches') 'feed prepared again for the real update with the published SHA-256 checked (same key kept)'
+  $keyFile = Join-Path $DemoDir 'keys\test-release.key'
+  $aclIds = @((Get-Acl -LiteralPath $keyFile).Access | ForEach-Object { "$($_.IdentityReference)" })
+  Check (-not ($aclIds | Where-Object { $_ -match 'Users$|Everyone|Authenticated Users' })) "TEST private key readable only by its owner/SYSTEM/Administrators ($($aclIds -join ', '))"
 
   # ═══ 5. one-time enable: refused while a shift is open, then done by same-version setup ═══
   $r = Invoke-Toolkit '4-Enable-ClixSellTestUpdates.ps1' @('-Method', 'Setup', '-Installer', $OldInstaller, '-InstallerSha256', $ExpectedOldInstallerSha256, '-DemoDir', $DemoDir, '-Port', "$FeedPort", '-Confirm', 'YES')

@@ -9,6 +9,7 @@
 param([string]$DemoDir = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'ClixSellUpdateDemo'))
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ClixSellUpdateDemo.Common.ps1')
+$DemoDir = Assert-CxDemoDir $DemoDir
 $pidFile = Join-Path $DemoDir 'feed.pid'
 if (-not (Test-Path -LiteralPath $pidFile)) { Write-CxOk 'no feed started by this toolkit is running'; exit 0 }
 $id = [int](Get-Content -LiteralPath $pidFile)

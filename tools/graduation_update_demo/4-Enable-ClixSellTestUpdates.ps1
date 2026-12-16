@@ -46,6 +46,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ClixSellUpdateDemo.Common.ps1')
+$DemoDir = Assert-CxDemoDir $DemoDir
 
 if (-not (Test-CxAdmin)) { Write-CxBad 'Run this in PowerShell opened with "Run as administrator".'; exit 2 }
 $info = Get-CxUpdateInfo

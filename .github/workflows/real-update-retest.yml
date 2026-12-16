@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - feature/graduation-update-demo
+      - feature/graduation-autonomous-completion
     paths:
       - tools/windows_autoupdate_e2e/Test-RealVersionUpdate.ps1
       - tools/graduation_update_demo/**
