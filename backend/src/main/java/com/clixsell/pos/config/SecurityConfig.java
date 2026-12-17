@@ -138,6 +138,8 @@ public class SecurityConfig {
                         // Mobile ↔ desktop POS link (Android companion): store users only, same account.
                         .requestMatchers("/api/pos-link", "/api/pos-link/**").hasAnyRole("STORE_ADMIN", "CASHIER")
                         .requestMatchers("/api/ai", "/api/ai/**").hasAnyRole("STORE_ADMIN", "CASHIER")
+                        // product requests (V11): store staff only; the per-operation rules are in ProductRequestPolicy
+                        .requestMatchers("/api/product-requests", "/api/product-requests/**").hasAnyRole("STORE_ADMIN", "CASHIER")
                         .anyRequest().authenticated())
                 .addFilterBefore(new TokenAuthenticationFilter(authService), UsernamePasswordAuthenticationFilter.class);
         return http.build();
