@@ -9,6 +9,8 @@ import '../confirm_product_page.dart';
 import '../phone_link.dart';
 import 'photo_identification.dart';
 import 'product_photo.dart';
+import '../requests/request_form_page.dart';
+import '../../l10n/product_request_strings.dart';
 
 enum _Step {
   opening,
@@ -34,7 +36,12 @@ class PhotoIdentifyPage extends StatefulWidget {
     required this.onScanBarcode,
     this.prepare = preparePhotoInBackground,
     this.maxImageBytes = 2000000,
+    this.onRequestProduct,
   });
+
+  /// Product requests switched on: "none of these" opens a request prefilled with what the AI read (the
+  /// cashier checks and edits everything; the photo is attached only if they agree). Null = not offered.
+  final Future<void> Function(RequestPrefill prefill)? onRequestProduct;
 
   final AiApi api;
   final PhotoCamera camera;
@@ -203,6 +210,25 @@ class _PhotoIdentifyPageState extends State<PhotoIdentifyPage>
   void _cancelSending() {
     _generation++;
     setState(() => _step = _Step.review);
+  }
+
+  /// None of the suggestions is the product (or there were none): close this screen, then the request form.
+  void _requestNew() {
+    final open = widget.onRequestProduct;
+    final r = _result;
+    if (open == null || r == null) return;
+    final rec = r.recognition;
+    final prefill = RequestPrefill(
+      source: 'PHOTO_AI',
+      name: rec.name,
+      nameEn: rec.nameEn,
+      brand: rec.brand,
+      size: rec.size,
+      flavor: rec.flavor,
+      photo: _photo,
+    );
+    Navigator.of(context).pop();
+    open(prefill);
   }
 
   void _scanInstead() {
@@ -520,6 +546,16 @@ class _PhotoIdentifyPageState extends State<PhotoIdentifyPage>
               style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
             ),
           ),
+        if (widget.onRequestProduct != null &&
+            r.outcome != 'NOT_A_PRODUCT') ...[
+          const SizedBox(height: AppSpacing.sm),
+          OutlinedButton.icon(
+            key: const Key('photoRequestProduct'),
+            onPressed: _requestNew,
+            icon: const Icon(Icons.playlist_add_rounded),
+            label: Text(ProductRequestStrings.of(context).noneOfThese),
+          ),
+        ],
         const SizedBox(height: AppSpacing.sm),
         OutlinedButton.icon(
           key: const Key('photoNew'),

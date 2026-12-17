@@ -1,4 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import '../services/product_request_client.dart';
+import 'requests/product_requests_page.dart';
 
 import '../services/health_api_client.dart';
 
@@ -75,7 +80,7 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
   late SidebarDestination _destination = widget.user.role.home;
@@ -90,6 +95,77 @@ class _AppShellState extends State<AppShell> {
     if (_choosingHome) _chooseHome();
     // D2: the overdue badge is right from the first authenticated screen.
     _refreshPurchaseOverdue();
+    WidgetsBinding.instance.addObserver(this);
+    _refreshProductRequests(checkAvailability: true);
+  }
+
+  // ── Product requests (V11) ──
+  late final ProductRequestApi _productRequests = ProductRequestClient(
+    widget.http,
+  );
+
+  /// Pending requests for the badge; null = the entry is hidden (not a Store Admin, feature off, older server).
+  int? _requestsPending;
+  bool _requestsEnabled = false;
+  Timer? _requestsTimer;
+  bool _appVisible = true;
+  int _requestsSeq = 0;
+
+  /// The badge is refreshed every 60 s ONLY while this window is visible and someone is signed in (the shell
+  /// exists only then). A GET never restarts the automatic-update quiet period (only writes do).
+  static const _requestsPoll = Duration(seconds: 60);
+
+  Future<void> _refreshProductRequests({bool checkAvailability = false}) async {
+    if (widget.user.role != UserRole.storeAdmin) return;
+    final seq = ++_requestsSeq;
+    try {
+      if (checkAvailability || !_requestsEnabled) {
+        final a = await _productRequests.availability();
+        if (!mounted || seq != _requestsSeq) return;
+        _requestsEnabled = a.enabled && a.canReview;
+        if (!_requestsEnabled) {
+          if (a.state != 'OFFLINE') {
+            setState(() => _requestsPending = null);
+            _requestsTimer?.cancel();
+          }
+          return;
+        }
+      }
+      final n = await _productRequests.pendingCount();
+      if (!mounted || seq != _requestsSeq) return;
+      if (n != _requestsPending) setState(() => _requestsPending = n);
+      _scheduleRequestsPoll();
+    } catch (_) {
+      // keep the last value; the next tick tries again
+      if (_requestsEnabled) _scheduleRequestsPoll();
+    }
+  }
+
+  void _scheduleRequestsPoll() {
+    if (!_appVisible || !_requestsEnabled) return;
+    if (_requestsTimer?.isActive ?? false) return;
+    _requestsTimer = Timer.periodic(_requestsPoll, (_) {
+      if (_appVisible) _refreshProductRequests();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final visible = state == AppLifecycleState.resumed;
+    if (visible == _appVisible) return;
+    _appVisible = visible;
+    if (!visible) {
+      _requestsTimer?.cancel(); // paused while hidden or minimised
+    } else {
+      _refreshProductRequests();
+    }
+  }
+
+  @override
+  void dispose() {
+    _requestsTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   int _overdueRequest = 0;
@@ -432,6 +508,12 @@ class _AppShellState extends State<AppShell> {
           health: HealthApiClient(widget.http),
           message: message,
         );
+      case SidebarDestination.productRequests:
+        return ProductRequestsPage(
+          key: const ValueKey('productRequests'),
+          api: _productRequests,
+          onChanged: _refreshProductRequests,
+        );
       case SidebarDestination.cheques:
         return ChequesPage(
           key: const ValueKey('cheques'),
@@ -601,6 +683,7 @@ class _AppShellState extends State<AppShell> {
               ? 0
               : store.stats.lowStock + store.stats.outOfStock,
           purchaseOverdue: _purchaseOverdue,
+          productRequestsPending: _requestsPending,
           purchaseOrderCaption: _purchaseOrderId == null
               ? null
               : (_purchaseOrderNumber ?? '#$_purchaseOrderId'),

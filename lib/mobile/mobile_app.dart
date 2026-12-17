@@ -14,6 +14,7 @@ import 'camera/scanner_camera.dart';
 import 'identify/product_photo.dart';
 import 'mobile_config.dart';
 import 'mobile_home.dart';
+import 'requests/request_draft_store.dart';
 import 'phone_link.dart';
 import 'server_settings.dart';
 
@@ -111,6 +112,8 @@ class _MobileAppState extends State<MobileApp> with WidgetsBindingObserver {
   /// ends it at logout), then the session.
   Future<void> _logout() async {
     await _link?.disconnect();
+    // an explicit sign-out removes any unsent product request from the phone (an EXPIRED session keeps it)
+    await RequestDraftStore.clearAll().catchError((_) {});
     await _session?.logout();
   }
 

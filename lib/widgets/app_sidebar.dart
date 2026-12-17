@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_strings.dart';
+import '../l10n/product_request_strings.dart';
 import '../l10n/shift_strings.dart';
 import '../l10n/cheque_strings.dart';
 import '../l10n/purchase_order_strings.dart';
@@ -34,6 +35,8 @@ enum SidebarDestination {
   shifts,
   // Cheques (store upgrade, feature 9): Store Admin
   cheques,
+  // Product requests (V11): Store Admin review of the cashiers' requests
+  productRequests,
 }
 
 /// Which pages each role may open (the backend enforces the same rules).
@@ -54,6 +57,8 @@ extension RoleDestinations on UserRole {
       // Product Details (Figure 3.4) is a Store Admin screen (UR-M5).
       SidebarDestination.productDetails,
       SidebarDestination.stockAlerts,
+      // Product requests (V11, UR-C12 follow-up): shown only when the store server has them switched on.
+      SidebarDestination.productRequests,
       // Purchasing (UR-M13–UR-M15): Store Admin only; the backend refuses others.
       SidebarDestination.purchaseOrders,
       SidebarDestination.purchaseRecommendations,
@@ -105,6 +110,7 @@ class AppSidebar extends StatelessWidget {
     this.viewingProductName,
     this.alertCount = 0,
     this.purchaseOverdue = 0,
+    this.productRequestsPending,
     this.purchaseOrderCaption,
     this.purchaseFormCaption,
   });
@@ -129,6 +135,9 @@ class AppSidebar extends StatelessWidget {
 
   /// Overdue open purchase orders, shown as a badge on "Purchase Orders".
   final int purchaseOverdue;
+
+  /// Pending product requests (badge); null hides the entry (feature off, older server, not a Store Admin).
+  final int? productRequestsPending;
 
   /// Order open in the details / form (shown under the menu item).
   final String? purchaseOrderCaption;
@@ -261,6 +270,14 @@ class AppSidebar extends StatelessWidget {
           s.navStockAlerts,
           badge: alertCount,
         ),
+        if (productRequestsPending != null)
+          item(
+            SidebarDestination.productRequests,
+            Icons.playlist_add_check_outlined,
+            Icons.playlist_add_check_rounded,
+            ProductRequestStrings.of(context).requestsTitle,
+            badge: productRequestsPending!,
+          ),
         // Purchasing (P4-D7): orders, reorder suggestions and suppliers.
         section(PurchaseOrderStrings.of(context).navSection),
         item(

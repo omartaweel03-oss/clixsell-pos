@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -18,6 +20,13 @@ import 'mobile_app.dart';
 import 'mobile_config.dart';
 import 'mobile_scan.dart';
 import 'phone_link.dart';
+import 'confirm_product_page.dart';
+import 'requests/my_requests_page.dart';
+import 'requests/request_draft_store.dart';
+import 'requests/request_form_page.dart';
+import 'requests/request_photo_page.dart';
+import '../l10n/product_request_strings.dart';
+import '../services/product_request_client.dart';
 
 /// Home of the Android companion: who is signed in, the desktop connection, and the five actions.
 /// Features of a later phase are shown as not available (never as working screens).
@@ -35,7 +44,11 @@ class MobileHomePage extends StatefulWidget {
     required this.onLogout,
     required this.onChangeServer,
     this.updateApi,
+    this.requestApi,
   });
+
+  /// Product requests source (tests inject a fake); defaults to the store server.
+  final ProductRequestApi? requestApi;
 
   /// Companion update notice source (tests inject a fake); defaults to the store server.
   final MobileUpdateApi? updateApi;
@@ -61,6 +74,14 @@ class _MobileHomePageState extends State<MobileHomePage> {
 
   late final AiApi _ai = AiApiClient(widget.http);
 
+  late final ProductRequestApi _requests =
+      widget.requestApi ?? ProductRequestClient(widget.http);
+  late final RequestDraftStore _drafts = RequestDraftStore(widget.user.userId);
+
+  /// Last known product-request availability (null = not known yet).
+  ProductRequestsAvailability? _requestsState;
+  bool _checkingRequests = false;
+
   /// Last known photo identification status (null = not known yet). The server decides: the phone has no
   /// AI key and no AI of its own.
   AiStatus? _aiStatus;
@@ -72,6 +93,120 @@ class _MobileHomePageState extends State<MobileHomePage> {
   void initState() {
     super.initState();
     _refreshAi();
+    _refreshRequests();
+  }
+
+  Future<ProductRequestsAvailability> _refreshRequests() async {
+    ProductRequestsAvailability a;
+    try {
+      a = await _requests.availability();
+    } catch (_) {
+      a = const ProductRequestsAvailability(state: 'ERROR');
+    }
+    if (mounted) setState(() => _requestsState = a);
+    return a;
+  }
+
+  /// Checks the server first: an older server, a switched-off feature or a lost store network is explained,
+  /// never shown as a working screen.
+  Future<bool> _requestsUsable() async {
+    if (_checkingRequests) return false;
+    setState(() => _checkingRequests = true);
+    final a = await _refreshRequests();
+    if (!mounted) return false;
+    setState(() => _checkingRequests = false);
+    if (a.enabled) return true;
+    final t = ProductRequestStrings.of(context);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('requestsUnavailableDialog'),
+        icon: const Icon(
+          Icons.playlist_remove_rounded,
+          color: AppColors.textMuted,
+        ),
+        title: Text(t.requestsTitle),
+        content: Text(t.unavailable(a.state)),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(t.close),
+          ),
+        ],
+      ),
+    );
+    return false;
+  }
+
+  Future<Uint8List?> _takeRequestPhoto() =>
+      Navigator.of(context).push<Uint8List>(
+        MaterialPageRoute(
+          builder: (_) => RequestPhotoPage(camera: widget.photoCameraFactory()),
+        ),
+      );
+
+  /// The request form (from an unknown barcode, a photo with no match, or by hand).
+  Future<void> _openRequestForm([RequestPrefill? prefill]) async {
+    if (!await _requestsUsable() || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => RequestFormPage(
+          api: _requests,
+          drafts: _drafts,
+          prefill: prefill,
+          takePhoto: _takeRequestPhoto,
+          maxImageBytes: _requestsState?.maxImageBytes ?? 1572864,
+        ),
+      ),
+    );
+    _refreshRequests();
+  }
+
+  Future<void> _openMyRequests() async {
+    if (!await _requestsUsable() || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MyRequestsPage(
+          api: _requests,
+          onNewRequest: () => _openRequestForm(),
+          onSellProduct: _sellApproved,
+        ),
+      ),
+    );
+  }
+
+  /// An approved product is looked up again (fresh price and stock) and goes through the normal confirmation,
+  /// which re-checks the desktop pairing, the invoice and sends it exactly once. Nothing is added automatically.
+  Future<void> _sellApproved(String barcode) async {
+    final t = PosLinkStrings.of(context);
+    try {
+      final r = await BarcodeLookupClient(widget.http).lookup(barcode);
+      if (!mounted) return;
+      if (!r.found) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(t.notFound(barcode))));
+        return;
+      }
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ConfirmProductPage(
+            product: r.product!,
+            link: widget.link,
+            onPair: _openPairing,
+          ),
+        ),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e.isNetworkError ? t.serverOffline : t.sendError(e.code),
+          ),
+        ),
+      );
+    }
   }
 
   @override
@@ -157,6 +292,9 @@ class _MobileHomePageState extends State<MobileHomePage> {
           onPair: _openPairing,
           onScanBarcode: _openScanner,
           maxImageBytes: s.maxImageBytes,
+          onRequestProduct: (_requestsState?.enabled ?? false)
+              ? _openRequestForm
+              : null,
         ),
       ),
     );
@@ -169,6 +307,11 @@ class _MobileHomePageState extends State<MobileHomePage> {
         lookup: BarcodeLookupClient(widget.http),
         link: widget.link,
         onPair: _openPairing,
+        onRequestProduct: (_requestsState?.enabled ?? false)
+            ? (code) => _openRequestForm(
+                RequestPrefill(source: 'BARCODE_SCAN', barcode: code),
+              )
+            : null,
       ),
     ),
   );
@@ -181,25 +324,6 @@ class _MobileHomePageState extends State<MobileHomePage> {
       ),
     ),
   );
-
-  void _notAvailable(String title) {
-    final t = PosLinkStrings.of(context);
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        key: const Key('notAvailableDialog'),
-        icon: const Icon(Icons.schedule_rounded, color: AppColors.textMuted),
-        title: Text(title),
-        content: Text(t.notAvailableBody),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(t.close),
-          ),
-        ],
-      ),
-    );
-  }
 
   void _openSettings() => Navigator.of(context).push(
     MaterialPageRoute<void>(
@@ -308,8 +432,14 @@ class _MobileHomePageState extends State<MobileHomePage> {
               key: const Key('actionRequests'),
               icon: Icons.playlist_add_rounded,
               label: t.myProductRequests,
-              unavailable: true,
-              onTap: () => _notAvailable(t.myProductRequests),
+              unavailable: _requestsState != null && !_requestsState!.enabled,
+              note: _requestsState == null || _requestsState!.enabled
+                  ? null
+                  : ProductRequestStrings.of(
+                      context,
+                    ).shortUnavailable(_requestsState!.state),
+              busy: _checkingRequests,
+              onTap: _openMyRequests,
             ),
             _Action(
               key: const Key('actionSettings'),

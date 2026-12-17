@@ -129,6 +129,26 @@ class ApiHttp {
     return http.Response.fromStream(await client.send(req));
   }, timeout);
 
+  /// multipart/form-data POST with text [fields] and an OPTIONAL file (product requests: the photo is optional).
+  Future<dynamic> postForm(
+    String path, {
+    required Map<String, String> fields,
+    String? fileField,
+    Uint8List? bytes,
+    String filename = 'photo.jpg',
+    Duration? timeout,
+  }) => _send(() async {
+    final req = http.MultipartRequest('POST', _uri(path))
+      ..fields.addAll(fields);
+    if (fileField != null && bytes != null) {
+      req.files.add(
+        http.MultipartFile.fromBytes(fileField, bytes, filename: filename),
+      );
+    }
+    if (token != null) req.headers['Authorization'] = 'Bearer $token';
+    return http.Response.fromStream(await client.send(req));
+  }, timeout);
+
   /// GET of a file (e.g. a CSV export): the raw bytes and the response
   /// headers. Errors become [ApiException] exactly like [get].
   Future<({Uint8List bytes, Map<String, String> headers})> getBytes(

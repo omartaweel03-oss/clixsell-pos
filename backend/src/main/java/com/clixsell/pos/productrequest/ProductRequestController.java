@@ -205,7 +205,7 @@ public class ProductRequestController {
         body.put("status", e.status().value());
         body.put("code", e.code());
         body.put("message", e.getMessage());
-        body.putAll(e.details());
+        if (!e.details().isEmpty()) body.put("details", e.details());
         return ResponseEntity.status(e.status()).body(body);
     }
 }

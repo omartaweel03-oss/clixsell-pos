@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../l10n/pos_link_strings.dart';
+import '../l10n/product_request_strings.dart';
 import '../services/barcode_lookup_client.dart';
 import '../services/pos_link_client.dart' show isPairingCode;
 import '../theme/app_theme.dart';
@@ -155,12 +156,16 @@ class ProductScanPage extends StatefulWidget {
     required this.lookup,
     required this.link,
     required this.onPair,
+    this.onRequestProduct,
   });
 
   final ScannerCamera camera;
   final BarcodeLookupApi lookup;
   final PhoneLink link;
   final Future<void> Function() onPair;
+
+  /// Product requests switched on: an unknown barcode can be sent to the manager (null = not offered).
+  final Future<void> Function(String barcode)? onRequestProduct;
 
   @override
   State<ProductScanPage> createState() => _ProductScanPageState();
@@ -169,6 +174,9 @@ class ProductScanPage extends StatefulWidget {
 class _ProductScanPageState extends State<ProductScanPage> {
   bool _busy = false;
   String? _message;
+
+  /// The last code that was NOT found (offered as a product request).
+  String? _unknownCode;
   String? _lastCode;
   DateTime _lastAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -195,6 +203,7 @@ class _ProductScanPageState extends State<ProductScanPage> {
     setState(() {
       _busy = true;
       _message = t.lookingUp;
+      _unknownCode = null;
     });
     try {
       final r = await widget.lookup.lookup(value, format: format);
@@ -226,6 +235,7 @@ class _ProductScanPageState extends State<ProductScanPage> {
         _message = r.invalid
             ? t.invalidBarcode(r.scannedCode)
             : t.notFound(r.scannedCode);
+        _unknownCode = r.invalid ? null : r.scannedCode;
       });
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -234,6 +244,17 @@ class _ProductScanPageState extends State<ProductScanPage> {
         _message = e.isNetworkError ? t.serverOffline : t.sendError(e.code);
       });
     }
+  }
+
+  Future<void> _requestUnknown() async {
+    final code = _unknownCode;
+    final open = widget.onRequestProduct;
+    if (code == null || open == null) return;
+    await widget.camera.stop().catchError((_) {});
+    await open(code);
+    if (!mounted) return;
+    _lastAt = DateTime.now();
+    await widget.camera.start().catchError((_) {});
   }
 
   Future<void> _typeBarcode() async {
@@ -292,6 +313,16 @@ class _ProductScanPageState extends State<ProductScanPage> {
                   Expanded(
                     child: Text(_message!, key: const Key('scanMessage')),
                   ),
+                  if (!_busy &&
+                      _unknownCode != null &&
+                      widget.onRequestProduct != null)
+                    TextButton(
+                      key: const Key('scanRequestProduct'),
+                      onPressed: _requestUnknown,
+                      child: Text(
+                        ProductRequestStrings.of(context).requestThisProduct,
+                      ),
+                    ),
                 ],
               ),
             ),

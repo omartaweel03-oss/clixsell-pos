@@ -292,9 +292,9 @@ void main() {
         ]) {
           expect(find.text(t), findsNothing, reason: t);
         }
-        // Product Requests is a later phase; photo identification depends on the store server (here:
-        // no AI key on the server, so it says so and explains why)
-        expect(find.text('Not available yet'), findsOneWidget);
+        // Product requests and photo identification depend on the store server (here: an older server
+        // without product requests, and no AI key on the server): each says so and explains why
+        expect(find.text('Store server must be updated'), findsOneWidget);
         expect(find.text('Not set up on the store server'), findsOneWidget);
         await tester.tap(find.byKey(const Key('actionPhoto')));
         await tester.pumpAndSettle();
@@ -307,7 +307,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('actionRequests')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('notAvailableDialog')), findsOneWidget);
+        expect(find.byKey(const Key('requestsUnavailableDialog')), findsOneWidget);
+        expect(find.textContaining('older version without product requests'), findsOneWidget);
       },
     );
 
@@ -744,9 +745,9 @@ void main() {
       expect(find.text('مسح الباركود'), findsOneWidget);
       expect(find.text('الربط مع نقطة البيع'), findsOneWidget);
       expect(
-        find.text('غير متاح بعد'),
+        find.text('يلزم تحديث خادم المتجر'),
         findsOneWidget,
-      ); // Product Requests (later phase)
+      ); // Product Requests: this (fake) store server is an older version without them
       expect(
         find.text('غير مُعدّ على خادم المتجر'),
         findsOneWidget,

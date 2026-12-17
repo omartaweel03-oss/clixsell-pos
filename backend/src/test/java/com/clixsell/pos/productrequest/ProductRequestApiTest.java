@@ -449,7 +449,7 @@ class ProductRequestApiTest extends ApiTestBase {
         MvcResult r = mvc.perform(submitReq(shini.cashierToken(), "eq-form-01", "Cola", "049000000443", "BARCODE_SCAN")).andReturn();
         assertThat(r.getResponse().getStatus()).isEqualTo(409);
         assertThat(code(r)).isEqualTo("PRODUCT_ALREADY_EXISTS");
-        assertThat(body(r).get("productName").asText()).isEqualTo("Known cola");
+        assertThat(body(r).get("details").get("productName").asText()).isEqualTo("Known cola");
         // two requests for one barcode (also in another form) while the first is pending: one request
         submit(shini.cashierToken(), "eq-form-02", "New chips", "0012345678905");
         MvcResult dup = mvc.perform(submitReq(cashier2Token, "eq-form-03", "Chips", "012345678905", "BARCODE_SCAN")).andReturn();

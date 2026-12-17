@@ -98,6 +98,24 @@ class FakeMobileServer {
 
   /// clientRequestId of every identify that reached the server, and the bytes received.
   final List<String> aiRequestIds = [];
+
+  // product requests (/api/product-requests, V11): false = an older server without them (404)
+  bool requestsSupported = false;
+  bool requestsEnabled = true;
+
+  /// Stored requests (json as the server answers), and every submit that reached the server.
+  final List<Map<String, dynamic>> productRequests = [];
+  final List<Map<String, String>> requestSubmits = [];
+  final List<bool> requestSubmitHadImage = [];
+
+  /// Next submit: commit, then drop the connection (the phone never gets the answer).
+  int requestDropAfterCommit = 0;
+
+  /// Next submit: dropped before reaching the server.
+  int requestDropBefore = 0;
+
+  /// (status, code) of the next refused submit / cancel.
+  (int, String)? requestError;
   final List<int> aiImageSizes = [];
 
   String? _token;
@@ -184,6 +202,10 @@ class FakeMobileServer {
         ...?aiResult,
       });
     }
+    if (path.startsWith('/api/product-requests')) {
+      if (!requestsSupported) return _error(404, 'NOT_FOUND');
+      return _productRequest(r, path);
+    }
     if (path == '/api/products/by-barcode') {
       lookups++;
       final code = r.url.queryParameters['code'] ?? '';
@@ -233,6 +255,124 @@ class FakeMobileServer {
       disconnects++;
       paired = false;
       return http.Response('', 204);
+    }
+    return _error(400, 'BAD_REQUEST');
+  }
+
+  http.Response _productRequest(http.Request r, String path) {
+    if (path == '/api/product-requests/status') {
+      return _json(200, {
+        'enabled': requestsEnabled,
+        'canReview': false,
+        'maxImageBytes': 1572864,
+      });
+    }
+    if (path == '/api/product-requests' && r.method == 'POST') {
+      if (requestDropBefore > 0) {
+        requestDropBefore--;
+        throw http.ClientException('Connection reset');
+      }
+      final body = latin1.decode(r.bodyBytes);
+      final fields = <String, String>{
+        for (final m in RegExp(
+          r'name="([A-Za-z]+)"\r\n\r\n([^\r]*)',
+        ).allMatches(body))
+          m.group(1)!: utf8.decode(latin1.encode(m.group(2)!)),
+      };
+      requestSubmits.add(fields);
+      requestSubmitHadImage.add(body.contains('name="image"'));
+      final e = requestError;
+      if (e != null) {
+        requestError = null;
+        return _error(e.$1, e.$2);
+      }
+      final existing = productRequests
+          .where((p) => p['clientRequestId'] == fields['clientRequestId'])
+          .toList();
+      if (existing.isNotEmpty) {
+        return _json(200, {'request': existing.first, 'replayed': true});
+      }
+      final req = <String, dynamic>{
+        'requestId': productRequests.length + 1,
+        'clientRequestId': fields['clientRequestId'],
+        'status': 'PENDING',
+        'version': 0,
+        'source': fields['source'],
+        'suggestedName': fields['name'],
+        'barcode': fields['barcode'],
+        'hasImage': body.contains('name="image"'),
+        'requestedBy': 7,
+        'requestedByName': 'Lina Saleh',
+        'createdAt': '2026-12-17T08:00:00',
+      };
+      productRequests.add(req);
+      if (requestDropAfterCommit > 0) {
+        requestDropAfterCommit--;
+        throw http.ClientException('Connection reset after commit');
+      }
+      return _json(201, {'request': req, 'replayed': false});
+    }
+    if (path == '/api/product-requests/mine') {
+      final items = productRequests.reversed.toList();
+      return _json(200, {
+        'items': items,
+        'page': 0,
+        'size': 50,
+        'total': items.length,
+      });
+    }
+    if (path == '/api/product-requests/pending-count') {
+      return _json(200, {
+        'pending': productRequests
+            .where((p) => p['status'] == 'PENDING')
+            .length,
+        'enabled': requestsEnabled,
+      });
+    }
+    final m = RegExp(
+      r'^/api/product-requests/(\d+)(/cancel)?$',
+    ).firstMatch(path);
+    if (m != null) {
+      final id = int.parse(m.group(1)!);
+      final req = productRequests
+          .where((p) => p['requestId'] == id)
+          .firstOrNull;
+      if (req == null) return _error(404, 'PRODUCT_REQUEST_NOT_FOUND');
+      if (m.group(2) != null && r.method == 'POST') {
+        final e = requestError;
+        if (e != null) {
+          requestError = null;
+          return _error(e.$1, e.$2);
+        }
+        if (req['status'] != 'PENDING') {
+          return _error(409, 'PRODUCT_REQUEST_ALREADY_DECIDED');
+        }
+        req['status'] = 'CANCELED';
+        req['version'] = (req['version'] as int) + 1;
+        return _json(200, req);
+      }
+      return _json(200, {
+        'request': req,
+        'events': [
+          {
+            'action': 'SUBMITTED',
+            'actorId': 7,
+            'actorName': 'Lina Saleh',
+            'createdAt': '2026-12-17T08:00:00',
+          },
+          if (req['status'] != 'PENDING')
+            {
+              'action': req['status'],
+              'actorId': 3,
+              'actorName': 'Ahmad Odeh',
+              'createdAt': '2026-12-17T09:00:00',
+            },
+        ],
+        'product': req['product'],
+        'productStillExists': req['product'] != null,
+        'similarProducts': const [],
+        'sameBarcodeProducts': const [],
+      });
     }
     return _error(400, 'BAD_REQUEST');
   }
