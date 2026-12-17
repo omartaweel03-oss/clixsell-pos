@@ -144,4 +144,65 @@ class ProductMatcherTest {
         assertThat(b.candidates().get(0).score()).isGreaterThanOrEqualTo(a.candidates().get(0).score());
         assertThat(b.candidates().get(0).conflicts()).isEmpty(); // "1 litre" in slogans does not change the size
     }
+
+    // Regression for the published evaluation row "Pampers size 5 (variant not stocked) NONE AMBIGUOUS 109 99 STRONG
+    // NO_MATCH_SAFE": the size numbers "size 5" / "x 52" were dropped by the parser, so size 3 and size 4 both scored 99
+    // STRONG for a size-5 photo. No product may be offered as a STRONG match when its size number contradicts the photo.
+    static final List<CatalogItem> DIAPERS = List.of(p(40, "Pampers Diapers Size 4 x 46"), p(109, "Pampers Diapers Size 3 x 52"),
+            p(110, "Huggies Diapers Size 4 x 44"));
+
+    @Test
+    void diaperSizeNumberThatContradictsThePhotoIsAnExplicitConflictNeverStrong() {
+        var r = ProductMatcher.match(rec(null, "Pampers diapers size 5", "Pampers", 40.0, "pcs", null), DIAPERS);
+        assertThat(r.outcome()).isNotEqualTo(Outcome.MATCHED);
+        assertThat(r.candidates()).allSatisfy(c -> {
+            assertThat(c.level()).isNotEqualTo(ProductMatcher.Level.STRONG);
+            assertThat(c.conflicts()).anyMatch(x -> x.startsWith("different size number"));
+        });
+    }
+
+    @Test
+    void sizeNumbersParseInEnglishArabicAndArabicDigitsAndBareCountsArePieces() {
+        assertThat(ProductText.parse("Pampers Diapers Size 3 x 52").designator()).isEqualTo("3");
+        assertThat(ProductText.parse("Pampers Diapers Size 3 x 52").size()).isEqualTo(new ProductText.Size(52, "pcs", 1));
+        assertThat(ProductText.parse("حفاضات بامبرز مقاس ٥ 40 حبة").designator()).isEqualTo("5");
+        assertThat(ProductText.parse("حفاضات بامبرز مقاس ٥ 40 حبة").size()).isEqualTo(new ProductText.Size(40, "pcs", 1));
+        assertThat(ProductText.parse("Barilla Spaghetti No.5 500g").designator()).isEqualTo("5");
+        assertThat(ProductText.parse("Barilla Spaghetti No.5 500g").size()).isEqualTo(new ProductText.Size(500, "g", 1));
+        assertThat(ProductText.parse("Cola 6x330ml").size()).isEqualTo(new ProductText.Size(330, "ml", 6)); // unchanged
+        assertThat(ProductText.parse("Water size 50 ml").designator()).isNull();                         // a quantity
+        assertThat(ProductText.parse("Cola 330ml 6 pack").size()).isEqualTo(new ProductText.Size(330, "ml", 6));
+        assertThat(ProductText.parse("Gillette Blue II Razors x5").size()).isEqualTo(new ProductText.Size(5, "pcs", 1));
+    }
+
+    @Test
+    void theStockedDiaperSizeIsMatchedAndAMissingSizeNumberIsNotTreatedAsAMatch() {
+        var size3 = ProductMatcher.match(rec(null, "Pampers diapers size 3", "Pampers", 52.0, "pcs", null), DIAPERS);
+        assertThat(size3.outcome()).isEqualTo(Outcome.MATCHED);
+        assertThat(size3.candidates().get(0).product().productId()).isEqualTo(109);
+        var arabic4 = ProductMatcher.match(rec("حفاضات بامبرز مقاس ٤", null, "بامبرز", 46.0, "pcs", null), DIAPERS);
+        assertThat(arabic4.candidates().get(0).product().productId()).isEqualTo(40);
+        assertThat(arabic4.outcome()).isEqualTo(Outcome.MATCHED);
+        // the photo shows no size number: missing information, the cashier must choose (never a strong match)
+        var noSize = ProductMatcher.match(rec(null, "Pampers diapers", "Pampers", null, null, null), DIAPERS);
+        assertThat(noSize.outcome()).isNotEqualTo(Outcome.MATCHED);
+        assertThat(noSize.candidates()).isNotEmpty().allSatisfy(c -> {
+            assertThat(c.level()).isNotEqualTo(ProductMatcher.Level.STRONG);
+            assertThat(c.conflicts()).isEmpty();          // missing is not a contradiction
+        });
+    }
+
+    @Test
+    void productTypeAndRegularVersusDietAreExplicitVariants() {
+        List<CatalogItem> c = List.of(p(1, "Persil Gel 2L"), p(2, "Pepsi Diet 330ml"), p(3, "Ariel Washing Powder 2.5kg"));
+        var powder = ProductMatcher.match(rec(null, "Persil Gel", "Persil", 2.0, "l", null), c);
+        assertThat(powder.outcome()).isEqualTo(Outcome.MATCHED);
+        var wrongType = ProductMatcher.match(rec(null, "Ariel Gel", "Ariel", 2.5, "kg", null), c);
+        assertThat(wrongType.outcome()).isNotEqualTo(Outcome.MATCHED);
+        assertThat(wrongType.candidates()).noneMatch(x -> x.level() == ProductMatcher.Level.STRONG);
+        assertThat(wrongType.candidates()).filteredOn(x -> x.product().productId() == 3)
+                .allSatisfy(x -> assertThat(x.conflicts()).anyMatch(k -> k.startsWith("different product type")));
+        var regular = ProductMatcher.match(rec("بيبسي عادي", "Pepsi regular", "Pepsi", 330.0, "ml", null), c);
+        assertThat(regular.outcome()).isNotEqualTo(Outcome.MATCHED);
+    }
 }

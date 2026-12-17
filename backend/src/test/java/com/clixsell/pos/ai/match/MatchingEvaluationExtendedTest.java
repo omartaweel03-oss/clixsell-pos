@@ -241,7 +241,7 @@ class MatchingEvaluationExtendedTest {
             g[0]++;
             if (good) g[1]++;
             String exp = c.expected() == NONE ? "NONE" : c.expected() == INSUFFICIENT ? "INSUFFICIENT"
-                    : c.expected() == -2 ? "ANY-OF" + c.acceptable() : String.valueOf(c.expected());
+                    : c.expected() == -2 ? "ANY-OF" + new java.util.TreeSet<>(c.acceptable()) : String.valueOf(c.expected());
             rows.append(c.group()).append('\t').append(c.label()).append('\t').append(exp).append('\t').append(m.outcome())
                     .append('\t').append(top1).append('\t')
                     .append(m.candidates().isEmpty() ? 0 : m.candidates().get(0).score()).append('\t')
@@ -267,6 +267,18 @@ class MatchingEvaluationExtendedTest {
         System.out.println(sum);
         System.out.println(rows);
 
+        // the SAME 126 cases, unchanged, through the corrected evaluator (outcome, strength, conflict, action, verdict)
+        List<MatchEval.Row> v2 = MatchEval.evaluateAll("original126", asEvalCases(), CATALOG);
+        StringBuilder t = new StringBuilder(MatchEval.tsvHeader());
+        v2.forEach(r -> t.append(MatchEval.tsv(r)));
+        Files.writeString(Path.of("target", "ai-matching-original126.tsv"), t, StandardCharsets.UTF_8);
+        String s2 = MatchEval.summary("ORIGINAL 126 CASES, CORRECTED EVALUATOR", v2);
+        Files.writeString(Path.of("target", "ai-matching-original126-summary.txt"), s2, StandardCharsets.UTF_8);
+        System.out.println(s2);
+        assertThat(MatchEval.count(v2, MatchEval.Verdict.INCOMPATIBLE_STRONG_SUGGESTION))
+                .as("a STRONG suggestion for a product the store does not stock is never a clean no-match").isZero();
+        assertThat(v2).as("failing rows").noneMatch(r -> r.verdict().failure());
+
         assertThat(total).isGreaterThanOrEqualTo(100);
         // never confidently wrong is the safety property (the cashier confirms every product anyway)
         assertThat(count.get(Verdict.INCORRECT_CONFIDENT)).as("confident but wrong product").isZero();
@@ -274,5 +286,14 @@ class MatchingEvaluationExtendedTest {
         assertThat(count.get(Verdict.OVERCONFIDENT_AMBIGUOUS)).as("confident pick on a truly ambiguous description").isZero();
         assertThat((double) (count.get(Verdict.CORRECT) + count.get(Verdict.CORRECT_IN_TOP5)) / specific)
                 .as("right product among the candidates").isGreaterThanOrEqualTo(0.95);
+    }
+
+    static List<MatchEval.EvalCase> asEvalCases() {
+        List<MatchEval.EvalCase> l = new ArrayList<>();
+        for (Case c : CASES) {
+            long e = c.expected() == -2 ? MatchEval.ANY_OF : c.expected();
+            l.add(new MatchEval.EvalCase(c.group(), c.label(), c.rec(), e, c.acceptable()));
+        }
+        return l;
     }
 }

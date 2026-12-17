@@ -26,6 +26,8 @@ import java.util.Set;
  *   <li>size: same net content (0.5 L = 500 ml) adds evidence; a DIFFERENT size cuts the score below the
  *       "strong" level whatever the text similarity; a different pack count likewise;</li>
  *   <li>variant: different flavor/diet/fat words (strawberry vs vanilla, 3% vs 1%) cut the score;</li>
+ *   <li>size NUMBER ("size 5", "مقاس 4", "No.5"): a different number is an explicit conflict; a number the
+ *       product has but the photo does not show keeps the product below "strong" (missing, not matching);</li>
  *   <li>category agreement adds a little.</li>
  * </ol>
  * Candidates need real identity evidence (a non-generic word or the barcode) and a minimum score; the list is
@@ -172,6 +174,22 @@ public final class ProductMatcher {
                     conflicts.add("size in a different unit");
                 }
             }
+            // size NUMBER (diaper size 3/4/5, spaghetti No.5): a known mismatch is a different product; a size number
+            // the photo did not show is MISSING information, never a match on it (the cashier must check it)
+            boolean designatorUnverified = false;
+            String qd = q.designator(), pd = pp.designator();
+            if (qd != null && pd != null) {
+                if (qd.equals(pd)) {
+                    score += 0.05;
+                    reasons.add("same size number " + pd);
+                } else {
+                    score *= 0.45;
+                    conflicts.add("different size number: photo " + qd + ", product " + pd);
+                }
+            } else if (pd != null) {
+                designatorUnverified = true;
+                reasons.add("size number " + pd + " not visible in the photo: check it");
+            }
             Set<String> qv = variants(qTokens), pv = variants(pp.tokens());
             if (!qv.isEmpty() && !pv.isEmpty()) {
                 Set<String> common = new HashSet<>(qv);
@@ -187,6 +205,12 @@ public final class ProductMatcher {
                     conflicts.add("variant partly different");
                 }
             }
+            Set<String> qt = types(qTokens), pt = types(pp.tokens());
+            if (!qt.isEmpty() && !pt.isEmpty() && java.util.Collections.disjoint(qt, pt)) {
+                score *= 0.5;
+                conflicts.add("different product type: photo " + String.join("/", new java.util.TreeSet<>(qt))
+                        + ", product " + String.join("/", new java.util.TreeSet<>(pt)));
+            }
             if (qCategory != null && qCategory.equals(categoryKey(p.category()))) {
                 score += 0.05;
                 reasons.add("same category");
@@ -194,7 +218,8 @@ public final class ProductMatcher {
             int s = (int) Math.round(Math.max(0, Math.min(1, score)) * 100);
             if (s >= 100) s = 99; // 100 is reserved for a barcode match
             if (s < MIN_SCORE) continue;
-            Level level = s >= STRONG && conflicts.isEmpty() ? Level.STRONG : s >= POSSIBLE ? Level.POSSIBLE : Level.WEAK;
+            Level level = s >= STRONG && conflicts.isEmpty() && !designatorUnverified ? Level.STRONG
+                    : s >= POSSIBLE ? Level.POSSIBLE : Level.WEAK;
             out.add(new Candidate(p, s, level, List.copyOf(reasons), List.copyOf(conflicts)));
         }
         out.sort(Comparator.comparingInt(Candidate::score).reversed()
@@ -260,6 +285,12 @@ public final class ProductMatcher {
     private static Set<String> variants(List<String> tokens) {
         Set<String> v = new HashSet<>();
         for (String t : tokens) if (ProductText.VARIANTS.contains(t) || t.startsWith("pct")) v.add(t);
+        return v;
+    }
+
+    private static Set<String> types(List<String> tokens) {
+        Set<String> v = new HashSet<>();
+        for (String t : tokens) if (ProductText.TYPES.contains(t)) v.add(t);
         return v;
     }
 

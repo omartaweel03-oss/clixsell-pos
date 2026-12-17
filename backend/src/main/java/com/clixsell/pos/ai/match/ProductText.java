@@ -35,8 +35,15 @@ public final class ProductText {
         }
     }
 
-    /** A normalized product description: concept tokens and an optional size. */
-    public record Parsed(List<String> tokens, Size size) {
+    /**
+     * A normalized product description: concept tokens, an optional size and an optional SIZE NUMBER (designator)
+     * such as diaper "size 5", "مقاس 4" or spaghetti "No.5". The designator is a product identity attribute: two
+     * products with different size numbers are different products, whatever their names share.
+     */
+    public record Parsed(List<String> tokens, Size size, String designator) {
+        public Parsed(List<String> tokens, Size size) {
+            this(tokens, size, null);
+        }
     }
 
     private static final Map<String, Double> UNIT_FACTORS = Map.ofEntries(
@@ -50,11 +57,20 @@ public final class ProductText {
             Map.entry("غ", 1.0), Map.entry("غم", 1.0), Map.entry("غرام", 1.0), Map.entry("جم", 1.0), Map.entry("جرام", 1.0),
             Map.entry("كغ", 1000.0), Map.entry("كغم", 1000.0), Map.entry("كجم", 1000.0), Map.entry("كيلو", 1000.0),
             Map.entry("pcs", 1.0), Map.entry("pc", 1.0), Map.entry("pieces", 1.0), Map.entry("piece", 1.0),
-            Map.entry("حبه", 1.0), Map.entry("حبات", 1.0), Map.entry("قطعه", 1.0), Map.entry("قطع", 1.0));
+            Map.entry("حبه", 1.0), Map.entry("حبات", 1.0), Map.entry("قطعه", 1.0), Map.entry("قطع", 1.0),
+            Map.entry("portions", 1.0), Map.entry("portion", 1.0));
 
     private static final Set<String> VOLUME = Set.of("ml", "mls", "millilitre", "milliliter", "cl", "l", "lt", "ltr",
             "liter", "litre", "liters", "litres", "مل", "ملل", "ملي", "مليلتر", "لتر", "ليتر", "ل");
-    private static final Set<String> COUNT = Set.of("pcs", "pc", "pieces", "piece", "حبه", "حبات", "قطعه", "قطع");
+    private static final Set<String> COUNT = Set.of("pcs", "pc", "pieces", "piece", "حبه", "حبات", "قطعه", "قطع",
+            "portions", "portion");
+
+    /** "size 5", "مقاس ٥", "No.5", "n 5", "number 3": a size NUMBER, not a quantity (1-2 digits). */
+    private static final Pattern DESIGNATOR = Pattern.compile(
+            "(?:^|\\s)(?:size|sz|مقاس|مقياس|نمره|رقم|no|n|number|num)\\s+(\\d{1,2})(?=\\s|$)");
+    /** "x 52" / "× 10" without a unit, "pack of 40", "6 pack": a piece count (or the pack count of a unit size). */
+    private static final Pattern BARE_COUNT = Pattern.compile(
+            "(?:^|\\s)(?:[x×*]\\s*(\\d{1,4})|pack\\s+of\\s+(\\d{1,4})|(\\d{1,3})\\s+(?:pack|packs|pk))(?=\\s|$)");
 
     private static final Pattern SIZE = Pattern.compile(
             "(?:(\\d{1,3})\\s*[x×*]\\s*)?(\\d+(?:\\.\\d+)?)\\s*([a-z\\u0600-\\u06FF]{1,11})(?=\\s|$)");
@@ -93,13 +109,22 @@ public final class ProductText {
             Map.entry("yoghurt", "yogurt"), Map.entry("yogurts", "yogurt"), Map.entry("biscuit", "biscuits"),
             Map.entry("cookies", "biscuits"), Map.entry("tissue", "tissues"), Map.entry("diaper", "diapers"),
             Map.entry("toothpaste", "teeth paste"), Map.entry("showergel", "shower gel"), Map.entry("crisps", "chips"),
-            Map.entry("coke", "cocacola"), Map.entry("coca", "cocacola"));
+            Map.entry("coke", "cocacola"), Map.entry("coca", "cocacola"),
+            Map.entry("مسحوق", "powder"), Map.entry("بودره", "powder"), Map.entry("سائل", "liquid"),
+            Map.entry("بخاخ", "spray"), Map.entry("عادي", "regular"), Map.entry("capsules", "capsule"),
+            Map.entry("pods", "pod"), Map.entry("tablets", "tablet"));
 
     /** Variant words: two products that differ in one of these are different products (flavor, diet, fat). */
     static final Set<String> VARIANTS = Set.of("strawberry", "vanilla", "chocolate", "orange", "apple", "lemon", "mango",
             "banana", "mint", "peach", "cherry", "grape", "pineapple", "caramel", "honey", "diet", "zero", "light",
             "lite", "full", "low", "free", "spicy", "salted", "unsalted", "sweet", "menthol", "men", "women", "kids", "baby",
-            "sensitive", "whitening", "original", "classic", "tomato", "cheese", "chicken", "bbq", "sour");
+            "sensitive", "whitening", "original", "classic", "tomato", "cheese", "chicken", "bbq", "sour", "regular");
+
+    /**
+     * Product TYPE words: a powder is not a gel. They only CONTRADICT (both sides name a type and the types differ);
+     * sharing one adds nothing, so a generic "shower gel" does not climb next to the branded one.
+     */
+    static final Set<String> TYPES = Set.of("powder", "gel", "liquid", "capsule", "pod", "tablet", "spray");
 
     private ProductText() {
     }
@@ -133,6 +158,27 @@ public final class ProductText {
         StringBuilder all = new StringBuilder();
         for (String p : parts) if (p != null && !p.isBlank()) all.append(' ').append(p);
         String t = normalize(all.toString());
+        String designator = null;
+        Matcher dm = DESIGNATOR.matcher(t);
+        while (dm.find()) {
+            if (unitFollows(t, dm.end())) continue;          // "size 50 ml" is a quantity, not a size number
+            designator = String.valueOf(Integer.parseInt(dm.group(1)));
+            t = (t.substring(0, dm.start()) + " " + t.substring(dm.end())).trim();
+            break;
+        }
+        Integer bareCount = null;
+        Matcher cm = BARE_COUNT.matcher(t);
+        while (cm.find()) {
+            if (unitFollows(t, cm.end())) continue;          // "6 x 330 ml" is a pack of a unit size (SIZE handles it)
+            String before = t.substring(0, cm.start()).trim();
+            if (cm.group(1) != null && !before.isEmpty() && Character.isDigit(before.charAt(before.length() - 1))) continue;
+            String g = cm.group(1) != null ? cm.group(1) : cm.group(2) != null ? cm.group(2) : cm.group(3);
+            int v = Integer.parseInt(g);
+            if (v <= 0) continue;
+            bareCount = v;
+            t = (t.substring(0, cm.start()) + " " + t.substring(cm.end())).trim();
+            break;
+        }
         Size size = null;
         Matcher m = SIZE.matcher(t);
         StringBuilder rest = new StringBuilder();
@@ -149,6 +195,10 @@ public final class ProductText {
             last = m.end();
         }
         rest.append(t.substring(last));
+        if (bareCount != null) {
+            if (size == null) size = new Size(bareCount, "pcs", 1);
+            else if (size.packCount() == 1 && !"pcs".equals(size.unit())) size = new Size(size.value(), size.unit(), bareCount);
+        }
         List<String> tokens = new ArrayList<>();
         Matcher pm = PERCENT.matcher(rest);
         while (pm.find()) tokens.add("pct" + pm.group(1).replaceAll("\\.0+$", ""));
@@ -157,7 +207,15 @@ public final class ProductText {
             String c = concept(w);
             for (String part : c.split(" ")) if (!part.isEmpty()) tokens.add(part);
         }
-        return new Parsed(List.copyOf(tokens), size);
+        return new Parsed(List.copyOf(tokens), size, designator);
+    }
+
+    private static boolean unitFollows(String t, int end) {
+        String rest = t.substring(end).trim();
+        if (rest.isEmpty()) return false;
+        int sp = rest.indexOf(' ');
+        String next = sp < 0 ? rest : rest.substring(0, sp);
+        return UNIT_FACTORS.containsKey(next);
     }
 
     static String concept(String w) {

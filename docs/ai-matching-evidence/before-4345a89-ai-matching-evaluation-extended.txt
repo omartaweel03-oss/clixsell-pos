@@ -1,0 +1,156 @@
+CONTROLLED MATCHING EVALUATION (descriptions written by hand; NOT Gemini image accuracy)
+catalogue 89 products, cases 126 (specific product 98)
+  CORRECT                  75
+  CORRECT_IN_TOP5          23
+  AMBIGUOUS_SAFE           10
+  NO_MATCH_SAFE            16
+  MISSED                   0
+  INCORRECT_CONFIDENT      0
+  OVERCONFIDENT_AMBIGUOUS  0
+  FALSE_POSITIVE           0
+  INSUFFICIENT_OK          2
+specific product found with confidence (CORRECT)       75/98 (76.5%)
+specific product found at all (CORRECT + in top 5)     98/98 (100.0%)
+harmful (confident but wrong / false positive / overconfident on ambiguous) 0
+by group (good = safe or correct):
+  base         42/42
+  en           23/23
+  ar           10/10
+  mixed        6/6
+  size         5/5
+  variant      6/6
+  typo         4/4
+  barcode      3/3
+  stock        2/2
+  other        1/1
+  ambiguous    10/10
+  none         12/12
+  insufficient 2/2
+
+group	label	expected	outcome	top1	score	level	verdict
+base	EN exact	1	MATCHED	1	99	STRONG	CORRECT
+base	EN fat variant 1%	2	MATCHED	2	99	STRONG	CORRECT
+base	AR full fat	3	MATCHED	3	99	STRONG	CORRECT
+base	AR low fat	4	MATCHED	4	99	STRONG	CORRECT
+base	AR labneh grams	5	MATCHED	5	99	STRONG	CORRECT
+base	yogurt strawberry	6	MATCHED	6	99	STRONG	CORRECT
+base	yogurt vanilla AR flavor	7	MATCHED	7	99	STRONG	CORRECT
+base	cola can	8	AMBIGUOUS	8	99	STRONG	CORRECT_IN_TOP5
+base	cola 1.5 L as 1500 ml	9	MATCHED	9	99	STRONG	CORRECT
+base	cola zero	10	AMBIGUOUS	10	99	STRONG	CORRECT_IN_TOP5
+base	pepsi AR name	11	AMBIGUOUS	11	99	STRONG	CORRECT_IN_TOP5
+base	pepsi diet	12	AMBIGUOUS	12	99	STRONG	CORRECT_IN_TOP5
+base	water 0.5 L	13	MATCHED	13	97	STRONG	CORRECT
+base	water 1.5 L	14	MATCHED	14	99	STRONG	CORRECT
+base	juice orange AR	15	MATCHED	15	99	STRONG	CORRECT
+base	juice apple EN	16	MATCHED	16	99	STRONG	CORRECT
+base	juice mango mixed	17	MATCHED	17	78	STRONG	CORRECT
+base	nescafe classic	18	MATCHED	18	82	STRONG	CORRECT
+base	nescafe gold typo	19	AMBIGUOUS	19	99	STRONG	CORRECT_IN_TOP5
+base	tea AR	20	MATCHED	20	95	STRONG	CORRECT
+base	lipton tea	21	MATCHED	21	86	STRONG	CORRECT
+base	sugar 1000 g	22	MATCHED	22	93	STRONG	CORRECT
+base	basmati 5 kg AR	23	MATCHED	23	92	STRONG	CORRECT
+base	basmati 1 kg EN	24	MATCHED	24	99	STRONG	CORRECT
+base	olive oil	25	MATCHED	25	99	STRONG	CORRECT
+base	nutella 350	27	AMBIGUOUS	27	72	POSSIBLE	CORRECT_IN_TOP5
+base	nutella 750	28	AMBIGUOUS	28	62	POSSIBLE	CORRECT_IN_TOP5
+base	chips cheese	30	MATCHED	30	89	STRONG	CORRECT
+base	dove shower gel	32	MATCHED	32	86	STRONG	CORRECT
+base	dove shampoo	33	MATCHED	33	99	STRONG	CORRECT
+base	nivea men	35	MATCHED	35	99	STRONG	CORRECT
+base	colgate sensitive	37	MATCHED	37	99	STRONG	CORRECT
+base	fairy lemon	38	MATCHED	38	88	STRONG	CORRECT
+base	clorox AR	39	AMBIGUOUS	39	69	POSSIBLE	CORRECT_IN_TOP5
+base	ketchup	42	MATCHED	42	93	STRONG	CORRECT
+base	spaghetti AR	44	MATCHED	44	93	STRONG	CORRECT
+base	tuna AR	46	MATCHED	46	99	STRONG	CORRECT
+base	maggi	48	MATCHED	48	99	STRONG	CORRECT
+base	now stocked: Red Bull	118	MATCHED	118	86	STRONG	CORRECT
+base	NEG not in store: Pringles	NONE	AMBIGUOUS	139	39	WEAK	NO_MATCH_SAFE
+base	NEG not in store: Ariel	NONE	AMBIGUOUS	120	45	WEAK	NO_MATCH_SAFE
+base	NEG size not stocked: Coca-Cola 2.25L	NONE	AMBIGUOUS	9	45	WEAK	NO_MATCH_SAFE
+en	galaxy smooth	101	MATCHED	101	99	STRONG	CORRECT
+en	galaxy caramel flavor	102	MATCHED	102	99	STRONG	CORRECT
+en	twix	104	AMBIGUOUS	104	73	POSSIBLE	CORRECT_IN_TOP5
+en	kitkat	105	MATCHED	105	85	STRONG	CORRECT
+en	oreo original	106	MATCHED	106	95	STRONG	CORRECT
+en	oreo golden	107	AMBIGUOUS	107	99	STRONG	CORRECT_IN_TOP5
+en	sprite	114	MATCHED	114	77	STRONG	CORRECT
+en	fanta orange	115	MATCHED	115	99	STRONG	CORRECT
+en	7up	117	MATCHED	117	99	STRONG	CORRECT
+en	red bull	118	MATCHED	118	86	STRONG	CORRECT
+en	ariel 2.5kg	120	MATCHED	120	99	STRONG	CORRECT
+en	persil gel	121	MATCHED	121	93	STRONG	CORRECT
+en	gillette	123	MATCHED	123	91	STRONG	CORRECT
+en	always	124	MATCHED	124	84	STRONG	CORRECT
+en	kleenex	125	MATCHED	125	99	STRONG	CORRECT
+en	puck	126	MATCHED	126	99	STRONG	CORRECT
+en	kiri	128	MATCHED	128	99	STRONG	CORRECT
+en	barilla penne	137	MATCHED	137	93	STRONG	CORRECT
+en	barilla spaghetti	138	MATCHED	138	94	STRONG	CORRECT
+en	pringles sour cream	139	MATCHED	139	99	STRONG	CORRECT
+en	doritos	140	MATCHED	140	99	STRONG	CORRECT
+en	toast bread	132	MATCHED	132	99	STRONG	CORRECT
+en	california garden	136	MATCHED	136	99	STRONG	CORRECT
+ar	ماري	108	MATCHED	108	99	STRONG	CORRECT
+ar	حجازي هيل	112	AMBIGUOUS	112	99	STRONG	CORRECT_IN_TOP5
+ar	حجازي سادة	113	AMBIGUOUS	113	99	STRONG	CORRECT_IN_TOP5
+ar	معطر لافندر	122	MATCHED	122	99	STRONG	CORRECT
+ar	جبنة نابلسية	127	MATCHED	127	99	STRONG	CORRECT
+ar	خبز عربي	131	MATCHED	131	88	STRONG	CORRECT
+ar	طحينية	133	MATCHED	133	93	STRONG	CORRECT
+ar	حمص حب	134	MATCHED	134	99	STRONG	CORRECT
+ar	فول مدمس	135	AMBIGUOUS	135	99	STRONG	CORRECT_IN_TOP5
+ar	مشروب طاقة	119	MATCHED	119	89	STRONG	CORRECT
+mixed	لبن المراعي 2 لتر	130	AMBIGUOUS	130	51	WEAK	CORRECT_IN_TOP5
+mixed	laban 1L arabic brand	129	MATCHED	129	82	STRONG	CORRECT
+mixed	سبرايت	114	MATCHED	114	80	STRONG	CORRECT
+mixed	نوتيلا	27	AMBIGUOUS	27	72	POSSIBLE	CORRECT_IN_TOP5
+mixed	كوكا كولا زيرو	10	AMBIGUOUS	10	99	STRONG	CORRECT_IN_TOP5
+mixed	مايونيز هاينز	43	MATCHED	43	99	STRONG	CORRECT
+size	nescafe classic 100g	111	MATCHED	111	99	STRONG	CORRECT
+size	nescafe classic 0.2 kg	18	AMBIGUOUS	18	99	STRONG	CORRECT_IN_TOP5
+size	nutella 0.75 kg	28	AMBIGUOUS	28	72	POSSIBLE	CORRECT_IN_TOP5
+size	water 500 ml AR	13	MATCHED	13	99	STRONG	CORRECT
+size	almarai laban 1000 ml	129	MATCHED	129	99	STRONG	CORRECT
+variant	chips salted	29	MATCHED	29	91	STRONG	CORRECT
+variant	colgate whitening	36	MATCHED	36	99	STRONG	CORRECT
+variant	activia vanilla EN	7	MATCHED	7	99	STRONG	CORRECT
+variant	pampers size 3	109	AMBIGUOUS	109	99	STRONG	CORRECT_IN_TOP5
+variant	huggies size 4	110	MATCHED	110	99	STRONG	CORRECT
+variant	pepsi regular (not diet)	11	AMBIGUOUS	11	99	STRONG	CORRECT_IN_TOP5
+typo	Doritoz typo	140	MATCHED	140	99	STRONG	CORRECT
+typo	Prinlges typo	139	MATCHED	139	99	STRONG	CORRECT
+typo	Kit Kat split	105	AMBIGUOUS	105	38	WEAK	CORRECT_IN_TOP5
+typo	Gilette typo	123	MATCHED	123	78	STRONG	CORRECT
+barcode	barcode only, in store	120	MATCHED	120	100	STRONG	CORRECT
+barcode	barcode + conflicting name: barcode product listed, cashier chooses	106	AMBIGUOUS	106	60	POSSIBLE	CORRECT_IN_TOP5
+barcode	barcode only, not in this store	NONE	NO_MATCH	0	0	-	NO_MATCH_SAFE
+stock	snickers (out of stock)	103	AMBIGUOUS	103	73	POSSIBLE	CORRECT_IN_TOP5
+stock	fanta grape (out of stock)	116	MATCHED	116	99	STRONG	CORRECT
+other	slogan text does not change the product	125	MATCHED	125	99	STRONG	CORRECT
+ambiguous	coca-cola 330 entered twice (duplicate product)	ANY-OF[8, 141]	AMBIGUOUS	8	99	STRONG	AMBIGUOUS_SAFE
+ambiguous	galaxy without variant	ANY-OF[101, 102]	AMBIGUOUS	101	99	STRONG	AMBIGUOUS_SAFE
+ambiguous	oreo without variant	ANY-OF[106, 107]	AMBIGUOUS	106	99	STRONG	AMBIGUOUS_SAFE
+ambiguous	nescafe classic without size	ANY-OF[18, 111]	AMBIGUOUS	111	99	STRONG	AMBIGUOUS_SAFE
+ambiguous	laban without size	ANY-OF[129, 130]	AMBIGUOUS	129	99	STRONG	AMBIGUOUS_SAFE
+ambiguous	حجازي without variant	ANY-OF[112, 113]	AMBIGUOUS	113	99	STRONG	AMBIGUOUS_SAFE
+ambiguous	fava beans generic	ANY-OF[135, 136]	AMBIGUOUS	135	97	STRONG	AMBIGUOUS_SAFE
+ambiguous	dove without product type	ANY-OF[32, 33]	AMBIGUOUS	33	83	STRONG	AMBIGUOUS_SAFE
+ambiguous	milk 1L no brand no fat	ANY-OF[2, 1, 4, 3]	AMBIGUOUS	2	90	STRONG	AMBIGUOUS_SAFE
+ambiguous	fanta no flavour	ANY-OF[115, 116]	AMBIGUOUS	115	98	STRONG	AMBIGUOUS_SAFE
+none	Monster energy	NONE	NO_MATCH	0	0	-	NO_MATCH_SAFE
+none	Toblerone	NONE	NO_MATCH	0	0	-	NO_MATCH_SAFE
+none	Head & Shoulders 2in1 200ml	NONE	NO_MATCH	0	0	-	NO_MATCH_SAFE
+none	Oreo 266g (size not stocked)	NONE	AMBIGUOUS	106	50	WEAK	NO_MATCH_SAFE
+none	Sprite 1.5L (size not stocked)	NONE	AMBIGUOUS	114	45	WEAK	NO_MATCH_SAFE
+none	Pampers size 5 (variant not stocked)	NONE	AMBIGUOUS	109	99	STRONG	NO_MATCH_SAFE
+none	عسل سدر	NONE	NO_MATCH	0	0	-	NO_MATCH_SAFE
+none	Duracell batteries	NONE	NO_MATCH	0	0	-	NO_MATCH_SAFE
+none	Lavazza coffee	NONE	NO_MATCH	0	0	-	NO_MATCH_SAFE
+none	Nido milk powder	NONE	NO_MATCH	0	0	-	NO_MATCH_SAFE
+none	Heinz baked beans	NONE	NO_MATCH	0	0	-	NO_MATCH_SAFE
+none	Persil powder 5kg	NONE	AMBIGUOUS	121	38	WEAK	NO_MATCH_SAFE
+insufficient	only a size	INSUFFICIENT	INSUFFICIENT_INFO	0	0	-	INSUFFICIENT_OK
+insufficient	not a product	INSUFFICIENT	INSUFFICIENT_INFO	0	0	-	INSUFFICIENT_OK
