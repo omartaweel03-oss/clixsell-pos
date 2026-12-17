@@ -205,4 +205,22 @@ class ProductMatcherTest {
         var regular = ProductMatcher.match(rec("بيبسي عادي", "Pepsi regular", "Pepsi", 330.0, "ml", null), c);
         assertThat(regular.outcome()).isNotEqualTo(Outcome.MATCHED);
     }
+
+    // Found by the holdout set (run 1, commit 76b061b): "Sprite Diet" / "Pepsi Diet 6 pack" were matched WITH
+    // CONFIDENCE to the regular product because a product name without a sugar word was treated as missing
+    // information. A name without diet/zero/light is the regular drink: a "diet" photo contradicts it.
+    @Test
+    void dietPhotoIsNeverConfidentlyMatchedToTheRegularDrink() {
+        List<CatalogItem> c = List.of(p(1, "Sprite 330ml"), p(2, "Sprite Zero 330ml"), p(3, "Pepsi 6x330ml"), p(4, "Pepsi Diet 330ml"));
+        var diet = ProductMatcher.match(rec(null, "Sprite Diet", "Sprite", 330.0, "ml", "diet"), c);
+        assertThat(diet.outcome()).isNotEqualTo(Outcome.MATCHED);
+        assertThat(diet.candidates()).noneMatch(x -> x.level() == ProductMatcher.Level.STRONG);
+        var dietPack = ProductMatcher.match(rec(null, "Pepsi Diet 6 pack", "Pepsi", 330.0, "ml", "diet"), c);
+        assertThat(dietPack.outcome()).isNotEqualTo(Outcome.MATCHED);
+        // the regular product is still found for a regular photo, and the zero one for a zero photo
+        assertThat(ProductMatcher.match(rec(null, "Sprite", "Sprite", 330.0, "ml", null), c).candidates().get(0).product().productId()).isEqualTo(1);
+        var zero = ProductMatcher.match(rec(null, "Sprite Zero", "Sprite", 330.0, "ml", null), c);
+        assertThat(zero.outcome()).isEqualTo(Outcome.MATCHED);
+        assertThat(zero.candidates().get(0).product().productId()).isEqualTo(2);
+    }
 }

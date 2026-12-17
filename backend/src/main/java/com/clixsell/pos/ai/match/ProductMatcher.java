@@ -205,6 +205,13 @@ public final class ProductMatcher {
                     conflicts.add("variant partly different");
                 }
             }
+            // sugar variant: a product name WITHOUT diet/zero/light is the regular drink. A photo that says "diet" therefore
+            // contradicts it (holdout run 1: "Sprite Diet" was matched to the regular Sprite with confidence)
+            Set<String> qs = sugar(qTokens), ps = sugar(pp.tokens());
+            if (!qs.isEmpty() && ps.isEmpty() && !pp.tokens().contains("regular")) {
+                score *= 0.5;
+                conflicts.add("photo says " + String.join("/", new java.util.TreeSet<>(qs)) + ", product is the regular one");
+            }
             Set<String> qt = types(qTokens), pt = types(pp.tokens());
             if (!qt.isEmpty() && !pt.isEmpty() && java.util.Collections.disjoint(qt, pt)) {
                 score *= 0.5;
@@ -285,6 +292,14 @@ public final class ProductMatcher {
     private static Set<String> variants(List<String> tokens) {
         Set<String> v = new HashSet<>();
         for (String t : tokens) if (ProductText.VARIANTS.contains(t) || t.startsWith("pct")) v.add(t);
+        return v;
+    }
+
+    static final Set<String> SUGAR = Set.of("diet", "zero", "light", "lite");
+
+    private static Set<String> sugar(List<String> tokens) {
+        Set<String> v = new HashSet<>();
+        for (String t : tokens) if (SUGAR.contains(t)) v.add(t);
         return v;
     }
 

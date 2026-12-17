@@ -1,0 +1,22 @@
+V2 HOLDOUT SET (evaluated after tuning)
+  cases                                                                                30 / 30
+  known: correct confident match                                                       13 / 18
+  known: wrong confident match                                                          0 / 18
+  known: top-1 retrieval (right product first, any outcome)                            17 / 18
+  known: top-5 retrieval                                                               18 / 18
+  known: right product only in the list (cashier chooses)                               5 / 18
+  known: missed                                                                         0 / 18
+  ambiguous: left to the cashier with a right option listed                             2 / 2
+  ambiguous: overconfident pick                                                         0 / 2
+  not stocked: clean no-match (no suggestion)                                           3 / 9
+  not stocked: review list without a strong suggestion                                  4 / 9
+  not stocked: incompatible STRONG suggestion                                           0 / 9
+  not stocked: false positive decision                                                  2 / 9
+  all: false positive decisions (wrong confident + false positive + overconfident)      2 / 30
+  all: abstention (no confident match)                                                 15 / 30
+  insufficient information recognised                                                   1 / 1
+  failures (any failing verdict)                                                        2 / 30
+  verdicts: CORRECT_CONFIDENT=13 WRONG_CONFIDENT=0 CORRECT_IN_TOP5_REVIEW=5 MISSED_KNOWN=0 AMBIGUOUS_SAFE=2 OVERCONFIDENT_AMBIGUOUS=0 AMBIGUOUS_MISSED=0 NO_MATCH_CLEAN=3 NO_MATCH_REVIEW=4 INCOMPATIBLE_STRONG_SUGGESTION=0 FALSE_POSITIVE=2 INSUFFICIENT_OK=1 INSUFFICIENT_WRONG=0
+  failing rows: 2
+    v2-holdout	multipack	H9 pepsi diet 6 pack not stocked	NOT_STOCKED	NONE	MATCHED	205	88	STRONG	false	true	false	false	CONFIRM_PRESELECTED	FALSE_POSITIVE
+    v2-holdout	diet	H15 sprite diet not stocked (zero is)	NOT_STOCKED	NONE	MATCHED	114	89	STRONG	false	true	false	false	CONFIRM_PRESELECTED	FALSE_POSITIVE

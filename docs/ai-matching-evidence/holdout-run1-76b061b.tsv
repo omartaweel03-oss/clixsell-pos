@@ -1,0 +1,31 @@
+set	group	label	kind	expected	outcome	top1	score	level	top_conflict	any_strong	top1_correct	in_top5	action	verdict
+v2-holdout	diaper	H1 huggies size 4 arabic	KNOWN	110	MATCHED	110	91	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	diaper	H2 huggies size 5 not stocked	NOT_STOCKED	NONE	NO_MATCH	0	0	-	false	false	false	false	OFFER_PRODUCT_REQUEST	NO_MATCH_CLEAN
+v2-holdout	diaper	H3 molfix size ٣ arabic digit	KNOWN	202	MATCHED	202	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	diaper	H4 fine size 3 not stocked	NOT_STOCKED	NONE	AMBIGUOUS	202	45	WEAK	false	false	false	false	CASHIER_CHOOSES	NO_MATCH_REVIEW
+v2-holdout	diaper	H5 pampers baby-dry size 4 x46	KNOWN	40	MATCHED	40	87	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	multipack	H6 coca-cola ٣٣٠ مل single (duplicate product)	AMBIGUOUS	ANY-OF[8, 141]	AMBIGUOUS	8	58	POSSIBLE	false	false	false	true	CASHIER_CHOOSES	AMBIGUOUS_SAFE
+v2-holdout	multipack	H7 coca-cola 6 × 330 مل arabic	KNOWN	204	AMBIGUOUS	204	58	POSSIBLE	false	false	true	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-holdout	multipack	H8 pepsi pack of 6 cans	KNOWN	205	MATCHED	205	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	multipack	H9 pepsi diet 6 pack not stocked	NOT_STOCKED	NONE	MATCHED	205	88	STRONG	false	true	false	false	CONFIRM_PRESELECTED	FALSE_POSITIVE
+v2-holdout	units	H10 nescafe gold 0.2 kg	KNOWN	19	AMBIGUOUS	19	99	STRONG	false	true	true	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-holdout	units	H11 pure life 0.6 L	KNOWN	218	MATCHED	218	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	units	H12 lipton ice tea peach 1500 ml	KNOWN	208	MATCHED	208	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	variant	H13 lipton ice tea mango not stocked	NOT_STOCKED	NONE	AMBIGUOUS	21	46	WEAK	false	false	false	false	CASHIER_CHOOSES	NO_MATCH_REVIEW
+v2-holdout	diet	H14 7up regular	KNOWN	117	MATCHED	117	85	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	diet	H15 sprite diet not stocked (zero is)	NOT_STOCKED	NONE	MATCHED	114	89	STRONG	false	true	false	false	CONFIRM_PRESELECTED	FALSE_POSITIVE
+v2-holdout	duplicate	H16 kinder bueno entered twice	AMBIGUOUS	ANY-OF[216, 217]	AMBIGUOUS	216	99	STRONG	false	true	false	true	CASHIER_CHOOSES	AMBIGUOUS_SAFE
+v2-holdout	type	H17 tide powder arabic	KNOWN	211	MATCHED	211	81	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	type	H18 tide liquid 1L not stocked	NOT_STOCKED	NONE	AMBIGUOUS	213	41	WEAK	false	false	false	false	CASHIER_CHOOSES	NO_MATCH_REVIEW
+v2-holdout	variant	H19 fairy lemon 500 ml	KNOWN	38	MATCHED	38	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	variant	H20 fairy lemon 1L not stocked	NOT_STOCKED	NONE	AMBIGUOUS	38	50	WEAK	true	false	false	false	CASHIER_CHOOSES	NO_MATCH_REVIEW
+v2-holdout	variant	H21 head & shoulders menthol	KNOWN	210	MATCHED	210	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	variant	H22 head & shoulders classic	KNOWN	34	MATCHED	34	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	multipack	H23 snickers single bar	KNOWN	103	AMBIGUOUS	103	72	POSSIBLE	false	false	true	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-holdout	units	H24 mazola corn oil 1.5 L english	KNOWN	220	AMBIGUOUS	221	45	WEAK	true	false	false	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-holdout	units	H25 bamba 80 g	KNOWN	31	MATCHED	31	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	unrelated	H26 energizer AA batteries	NOT_STOCKED	NONE	NO_MATCH	0	0	-	false	false	false	false	OFFER_PRODUCT_REQUEST	NO_MATCH_CLEAN
+v2-holdout	unrelated	H27 ولاعة	NOT_STOCKED	NONE	NO_MATCH	0	0	-	false	false	false	false	OFFER_PRODUCT_REQUEST	NO_MATCH_CLEAN
+v2-holdout	barcode	H28 barcode only, snickers 4 pack	KNOWN	222	MATCHED	222	100	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-holdout	barcode	H29 barcode + same-name duplicate	KNOWN	216	AMBIGUOUS	216	100	STRONG	false	true	true	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-holdout	insufficient	H30 only a volume	INSUFFICIENT	INSUFFICIENT	INSUFFICIENT_INFO	0	0	-	false	false	false	false	RETAKE_OR_MANUAL	INSUFFICIENT_OK

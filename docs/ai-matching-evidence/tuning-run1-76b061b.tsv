@@ -1,0 +1,49 @@
+set	group	label	kind	expected	outcome	top1	score	level	top_conflict	any_strong	top1_correct	in_top5	action	verdict
+v2-tuning	diaper	pampers size 3 arabic	KNOWN	109	MATCHED	109	97	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	diaper	pampers size 4 english	KNOWN	40	MATCHED	40	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	diaper	pampers size 5 english (missing)	NOT_STOCKED	NONE	NO_MATCH	0	0	-	false	false	false	false	OFFER_PRODUCT_REQUEST	NO_MATCH_CLEAN
+v2-tuning	diaper	بامبرز مقاس ٥ arabic digits (missing)	NOT_STOCKED	NONE	NO_MATCH	0	0	-	false	false	false	false	OFFER_PRODUCT_REQUEST	NO_MATCH_CLEAN
+v2-tuning	diaper	بامبرز مقاس ٤ arabic digit	KNOWN	40	MATCHED	40	97	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	diaper	molfix size 3 arabic	KNOWN	202	MATCHED	202	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	diaper	molfix size 4 english brand	KNOWN	203	AMBIGUOUS	201	50	WEAK	false	false	false	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-tuning	diaper	molfix size 5 (missing)	NOT_STOCKED	NONE	NO_MATCH	0	0	-	false	false	false	false	OFFER_PRODUCT_REQUEST	NO_MATCH_CLEAN
+v2-tuning	diaper	fine size 4	KNOWN	201	MATCHED	201	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	diaper	pampers without size number (missing info)	AMBIGUOUS	ANY-OF[40, 109]	AMBIGUOUS	109	99	POSSIBLE	false	false	false	true	CASHIER_CHOOSES	AMBIGUOUS_SAFE
+v2-tuning	diaper	diapers size 4 no brand	AMBIGUOUS	ANY-OF[40, 110, 201, 203]	AMBIGUOUS	40	86	STRONG	false	true	false	true	CASHIER_CHOOSES	AMBIGUOUS_SAFE
+v2-tuning	diaper	size 3 with the size-4 count (photo contradicts itself)	AMBIGUOUS	ANY-OF[40, 109]	AMBIGUOUS	40	52	WEAK	true	false	false	true	CASHIER_CHOOSES	AMBIGUOUS_SAFE
+v2-tuning	units	نسكافيه كلاسيك ٢٠٠ غم	KNOWN	18	AMBIGUOUS	18	69	POSSIBLE	false	false	true	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-tuning	units	مياه نبيعة ١٫٥ لتر	KNOWN	14	MATCHED	14	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	units	coca-cola 0.33 L (duplicate product)	AMBIGUOUS	ANY-OF[8, 141]	AMBIGUOUS	8	99	STRONG	false	true	false	true	CASHIER_CHOOSES	AMBIGUOUS_SAFE
+v2-tuning	units	nutella 0.35 kg	KNOWN	27	AMBIGUOUS	27	72	POSSIBLE	false	false	true	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-tuning	units	sunflower oil 1800 ml	KNOWN	26	MATCHED	26	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	units	almarai laban 2000 ml	KNOWN	130	MATCHED	130	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	adjacent	coca-cola 1 L (330 ml and 1.5 L stocked)	NOT_STOCKED	NONE	AMBIGUOUS	9	45	WEAK	true	false	false	false	CASHIER_CHOOSES	NO_MATCH_REVIEW
+v2-tuning	adjacent	nutella 400 g (350/750 stocked)	NOT_STOCKED	NONE	NO_MATCH	0	0	-	false	false	false	false	OFFER_PRODUCT_REQUEST	NO_MATCH_CLEAN
+v2-tuning	adjacent	pure life 600 ml	KNOWN	218	MATCHED	218	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	adjacent	pure life 1.5 L	KNOWN	219	MATCHED	219	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	multipack	coca-cola 6 pack of 330 ml	KNOWN	204	MATCHED	204	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	multipack	pepsi 6x330ml	KNOWN	205	MATCHED	205	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	multipack	snickers 4 pack	KNOWN	222	AMBIGUOUS	222	72	POSSIBLE	false	false	true	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-tuning	multipack	pepsi single can (not the 6 pack)	KNOWN	11	AMBIGUOUS	11	99	STRONG	false	true	true	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-tuning	diet	pepsi diet	KNOWN	12	AMBIGUOUS	12	99	STRONG	false	true	true	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-tuning	diet	بيبسي عادي (regular)	KNOWN	11	MATCHED	11	77	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	diet	7up diet	KNOWN	207	AMBIGUOUS	207	99	STRONG	false	true	true	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-tuning	diet	sprite zero	KNOWN	206	AMBIGUOUS	206	99	STRONG	false	true	true	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-tuning	diet	كوكا كولا دايت (zero stocked, not diet)	NOT_STOCKED	NONE	AMBIGUOUS	12	59	POSSIBLE	false	false	false	false	CASHIER_CHOOSES	NO_MATCH_REVIEW
+v2-tuning	duplicate	kinder bueno entered twice	AMBIGUOUS	ANY-OF[216, 217]	AMBIGUOUS	216	99	STRONG	false	true	false	true	CASHIER_CHOOSES	AMBIGUOUS_SAFE
+v2-tuning	duplicate	bamba 25 g (80 g also stocked)	KNOWN	215	MATCHED	215	92	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	barcode	barcode of the cola 6 pack, name Pepsi (conflict)	AMBIGUOUS	ANY-OF[11, 204, 205]	AMBIGUOUS	11	99	STRONG	false	true	false	true	CASHIER_CHOOSES	AMBIGUOUS_SAFE
+v2-tuning	barcode	barcode and name agree	KNOWN	218	AMBIGUOUS	218	100	STRONG	false	true	true	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-tuning	stock	فانتا عنب (out of stock)	KNOWN	223	MATCHED	223	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	stock	lipton ice tea peach (out of stock)	KNOWN	208	MATCHED	208	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	typo	lipton ice tae lemon	KNOWN	209	MATCHED	209	94	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	typo	mazola corn oyl 3L	KNOWN	221	MATCHED	221	85	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	typo	tidee liquid 3L	KNOWN	212	MATCHED	212	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	type	tide powder 3 kg	KNOWN	211	MATCHED	211	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	type	fairy liquid original 1 L	KNOWN	213	MATCHED	213	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	type	tide gel 3 L (liquid stocked, not gel)	NOT_STOCKED	NONE	AMBIGUOUS	212	37	WEAK	true	false	false	false	CASHIER_CHOOSES	NO_MATCH_REVIEW
+v2-tuning	ar	زيت ذرة مازولا 1.5 لتر	KNOWN	220	MATCHED	220	99	STRONG	false	true	true	true	CONFIRM_PRESELECTED	CORRECT_CONFIDENT
+v2-tuning	ar	mazola 1.5 L english for an arabic name	KNOWN	220	AMBIGUOUS	221	45	WEAK	true	false	false	true	CASHIER_CHOOSES	CORRECT_IN_TOP5_REVIEW
+v2-tuning	unrelated	iphone charger	NOT_STOCKED	NONE	AMBIGUOUS	16	37	WEAK	false	false	false	false	CASHIER_CHOOSES	NO_MATCH_REVIEW
+v2-tuning	unrelated	شاحن هاتف	NOT_STOCKED	NONE	NO_MATCH	0	0	-	false	false	false	false	OFFER_PRODUCT_REQUEST	NO_MATCH_CLEAN
+v2-tuning	unrelated	marlboro red	NOT_STOCKED	NONE	NO_MATCH	0	0	-	false	false	false	false	OFFER_PRODUCT_REQUEST	NO_MATCH_CLEAN
