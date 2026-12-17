@@ -8,6 +8,13 @@
     [CHANGES SYSTEM]    changes ClixSell's update settings or services; needs an administrator PowerShell and you
                         must type YES. Nothing system-changing ever runs without that confirmation.
   It runs the same toolkit scripts that the disposable Windows CI test ran (run 49863799942: 96/96 passed).
+  Important (review 2026-12-17):
+    - The OLD 03d38cc build has NO update panel in the app: follow the update with choices 6 and 7 here.
+    - Starting the feed (choice 5) is what lets the update INSTALL, once TEST updates are enabled (choice 4) and
+      the store is quiet. It is not only a preview.
+    - Choice 9 only turns automatic updates off again. It does NOT go back to the old version.
+    - Never reinstall an older build over a store that a newer version has already updated (or migrated). To
+      repeat the demonstration, use a fresh disposable computer / virtual machine snapshot.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\ClixSell-UpdateDemo.ps1
 #>
@@ -57,11 +64,13 @@ while ($true) {
   Write-Host ' 2. Verify the downloaded files (SHA-256)          [READ-ONLY]'
   Write-Host ' 3. Prepare the local TEST update feed             [YOUR FOLDER ONLY]'
   Write-Host ' 4. Enable TEST updates (one time)                 [CHANGES SYSTEM]'
-  Write-Host ' 5. Start the update demonstration (feed on)       [YOUR FOLDER ONLY]'
+  Write-Host ' 5. Start the local feed: the update WILL INSTALL  [CAN INSTALL THE UPDATE]'
+  Write-Host '    when TEST updates are on and the store is quiet'
   Write-Host ' 6. Monitor progress                               [READ-ONLY]'
   Write-Host ' 7. Verify the update and data integrity           [READ-ONLY]'
   Write-Host ' 8. Stop the local feed                            [YOUR FOLDER ONLY]'
-  Write-Host ' 9. Restore the previous (production) settings     [CHANGES SYSTEM]'
+  Write-Host ' 9. Turn automatic updates OFF again               [CHANGES SYSTEM]'
+  Write-Host '    (keeps the installed version: NOT a downgrade)'
   Write-Host ' 0. Exit'
   $c = Read-Host 'Choice'
   try {
@@ -90,15 +99,18 @@ while ($true) {
         }
       }
       '5' {
-        Write-CxInfo 'starts the local feed on 127.0.0.1 only (no administrator, no firewall rule); the updater installs once the store is quiet (no open shift, 10 min without sales)'
-        [void](Run-Tool '5-Start-ClixSellDemoFeed.ps1' @('-DemoDir', $DemoDir, '-Port', "$Port"))
-        [void](Run-Tool '2-Test-ClixSellUpdateReadiness.ps1' @())
+        Write-CxInfo 'starts the local feed on 127.0.0.1 only (no administrator, no firewall rule)'
+        Write-CxWarn 'if TEST updates are enabled (choice 4), the updater WILL INSTALL the new version once the store is quiet (no open shift, 10 min without sales). Close the feed with choice 8 to stop offering it.'
+        if ((Read-Host '  Type YES to start the feed (anything else cancels)') -ceq 'YES') {
+          [void](Run-Tool '5-Start-ClixSellDemoFeed.ps1' @('-DemoDir', $DemoDir, '-Port', "$Port"))
+          [void](Run-Tool '2-Test-ClixSellUpdateReadiness.ps1' @())
+        } else { Write-CxInfo 'cancelled: the feed was not started' }
       }
       '6' { [void](Run-Tool 'Watch-ClixSellUpdate.ps1' @('-Minutes', '30')) }
       '7' { [void](Run-Tool 'Test-ClixSellAfterUpdate.ps1' @('-ExpectedBuild', "$ExpectedBuild", '-ExpectedCommit', $ExpectedCommit)) }
       '8' { [void](Run-Tool '6-Stop-ClixSellDemoFeed.ps1' @('-DemoDir', $DemoDir)) }
       '9' {
-        if (Confirm-Change 'Moves config\updater.json and config\update-test-trust.json into the demo folder (kept, not deleted) and restarts the updater: automatic updates are DISABLED again. The installed version stays.') {
+        if (Confirm-Change 'Moves config\updater.json and config\update-test-trust.json into the demo folder (kept, not deleted) and restarts the updater: automatic updates are DISABLED again. The installed version STAYS (this is not a downgrade; never reinstall an older build over an updated store).') {
           [void](Run-Tool 'Restore-ClixSellProductionUpdates.ps1' @('-DemoDir', $DemoDir, '-Confirm', 'YES'))
         }
       }

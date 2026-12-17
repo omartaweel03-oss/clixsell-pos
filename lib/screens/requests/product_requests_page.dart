@@ -302,7 +302,8 @@ class _RequestReviewPanelState extends State<RequestReviewPanel> {
   ProductRequestDetail? _d;
   Uint8List? _photo;
   String? _error;
-  String? _info;
+  // kept as a lookup, not a fixed text, so a language switch also changes the message
+  String Function(ProductRequestStrings)? _info;
   bool _busy = false;
 
   final _form = GlobalKey<FormState>();
@@ -450,7 +451,7 @@ class _RequestReviewPanelState extends State<RequestReviewPanel> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _info = t.approvedDone;
+        _info = (s) => s.approvedDone;
       });
       await _load();
       widget.onDecided();
@@ -460,7 +461,6 @@ class _RequestReviewPanelState extends State<RequestReviewPanel> {
   }
 
   Future<void> _reject() async {
-    final t = ProductRequestStrings.of(context);
     final d = _d;
     if (d == null || _busy) return;
     final reason = await showDialog<String>(
@@ -477,7 +477,7 @@ class _RequestReviewPanelState extends State<RequestReviewPanel> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _info = t.rejectedDone;
+        _info = (s) => s.rejectedDone;
       });
       await _load();
       widget.onDecided();
@@ -539,7 +539,7 @@ class _RequestReviewPanelState extends State<RequestReviewPanel> {
               Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.sm),
                 child: Text(
-                  _info!,
+                  _info!(t),
                   key: const Key('reviewInfo'),
                   style: const TextStyle(color: AppColors.success),
                 ),
@@ -681,6 +681,7 @@ class _RequestReviewPanelState extends State<RequestReviewPanel> {
                 t.authoritative,
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
+              const SizedBox(height: AppSpacing.sm),
               TextFormField(
                 key: const Key('approveName'),
                 controller: _name,
@@ -714,10 +715,12 @@ class _RequestReviewPanelState extends State<RequestReviewPanel> {
                       ? null
                       : t.barcodeInvalid,
                 ),
+              const SizedBox(height: AppSpacing.sm),
               DropdownButtonFormField<ProductCategory>(
                 key: const Key('approveCategory'),
                 initialValue: _category,
-                isExpanded: true, // long (Arabic) category names on a narrow window
+                isExpanded:
+                    true, // long (Arabic) category names on a narrow window
                 decoration: InputDecoration(
                   labelText: s.fieldCategory,
                   errorText: _fieldErrors['category'],
@@ -732,6 +735,7 @@ class _RequestReviewPanelState extends State<RequestReviewPanel> {
                 onChanged: _busy ? null : (c) => setState(() => _category = c),
                 validator: v.category,
               ),
+              const SizedBox(height: AppSpacing.sm),
               TextFormField(
                 key: const Key('approvePrice'),
                 controller: _price,
@@ -744,6 +748,7 @@ class _RequestReviewPanelState extends State<RequestReviewPanel> {
                 ),
                 validator: v.price,
               ),
+              const SizedBox(height: AppSpacing.sm),
               TextFormField(
                 key: const Key('approveCost'),
                 controller: _cost,
@@ -756,6 +761,7 @@ class _RequestReviewPanelState extends State<RequestReviewPanel> {
                 ),
                 validator: v.costPrice,
               ),
+              const SizedBox(height: AppSpacing.sm),
               TextFormField(
                 key: const Key('approveQty'),
                 controller: _qty,
@@ -766,6 +772,7 @@ class _RequestReviewPanelState extends State<RequestReviewPanel> {
                 ),
                 validator: v.wholeNumber,
               ),
+              const SizedBox(height: AppSpacing.sm),
               TextFormField(
                 key: const Key('approveMinStock'),
                 controller: _min,
@@ -776,6 +783,7 @@ class _RequestReviewPanelState extends State<RequestReviewPanel> {
                 ),
                 validator: v.wholeNumber,
               ),
+              const SizedBox(height: AppSpacing.sm),
               TextFormField(
                 key: const Key('approveSupplier'),
                 controller: _supplier,
