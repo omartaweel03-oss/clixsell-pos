@@ -1,0 +1,172 @@
+# ClixSell POS - V11 recovery verification on DISPOSABLE GitHub-hosted Windows runners only.
+#  1. the V9/V10/V11 migration tests (F1/F2 interrupted/failed migration + an ABRUPT process exit inside the V11
+#     transaction) run on Windows;
+#  2. the REAL installed services + REAL updater + a populated V10 test store: the V10 -> V11 update is interrupted
+#     (before the schema step, inside the migration before commit, abrupt exit inside the migration, after commit
+#     before health) and recovered by the documented OPERATOR step; plus the 03d38cc -> 7464511 -> V11 chain.
+# The candidate binaries are NOT rebuilt or changed: the delivered installers and the UNMODIFIED 3600731 release
+# package are downloaded from earlier runs and their SHA-256 is checked before anything is signed with an ephemeral
+# TEST key. Never creates a GitHub Release, never deploys, never touches a real store, phone or account.
+name: V11 recovery (interrupted update, disposable Windows)
+
+on:
+  push:
+    branches:
+      - feature/v11-recovery-and-sync   # test branch only; NOT merged, NOT a demo target
+    paths:
+      - tools/windows_autoupdate_e2e/Test-InterruptedMigration.ps1
+      - tools/windows_autoupdate_e2e/interrupt/**
+      - backend/src/test/**
+      - .github/workflows/v11-recovery.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v11-recovery-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migration-tests-windows:
+    name: F1/F2 + abrupt-exit V11 migration tests on Windows (disposable databases)
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+
+      - name: Java 21 (Eclipse Temurin)
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00   # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Migration validation tests (V9, V10, V11 incl. F1/F2 and abrupt exit)
+        shell: pwsh
+        working-directory: backend
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          .\mvnw.cmd -B -ntp test "-Dtest=V9MigrationValidationTest,V10MigrationValidationTest,V11MigrationValidationTest" 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\migration-tests.log"
+          if ($LASTEXITCODE -ne 0) { throw 'migration tests failed' }
+          Select-String -Path "$env:RUNNER_TEMP\migration-tests.log" -Pattern 'ABRUPT-EXIT|Tests run:' | ForEach-Object { $_.Line }
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: ClixSell-V11-migration-tests-windows-${{ github.sha }}
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            backend/target/surefire-reports/*.txt
+            ${{ runner.temp }}\migration-tests.log
+
+  interrupted-update:
+    name: Interrupted V10->V11 ${{ matrix.scenario }} / ${{ matrix.recovery }}${{ matrix.invalid == 'yes' && ' + invalid backup' || '' }}
+    runs-on: windows-2022
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read                       # only to download earlier runs' artifacts (read-only)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scenario: BeforeSchema,        recovery: RestoreBackup, invalid: 'no',  old: '7464511' }
+          - { scenario: InsideMigration,     recovery: RetryNew,      invalid: 'no',  old: '7464511' }
+          - { scenario: InsideMigrationKill, recovery: RestoreBackup, invalid: 'yes', old: '7464511' }
+          - { scenario: AfterCommit,         recovery: RestoreBackup, invalid: 'no',  old: '7464511' }
+          - { scenario: AfterCommit,         recovery: RetryNew,      invalid: 'no',  old: '7464511' }
+          - { scenario: Chain,               recovery: None,          invalid: 'no',  old: '03d38cc' }
+    env:
+      NEW_RUN_ID: '49962499883'
+      NEW_COMMIT: '36007315bb4285e0ec915fb2e76ea2da61f95525'      # 1.0.2 build 3, schema V11 (unmodified candidate)
+      RUN_7464511: '49837861480'
+      COMMIT_7464511: '7464511c338e8285088de754a8e121021296a1ad'   # 1.0.1 build 2, schema V10
+      SETUP_SHA_7464511: '39b182cc8ef483c5fe56b6875a2cba7c8ed223abf82477f65afa5f8929ca4e70'
+      RUN_03d38cc: '49454617997'
+      COMMIT_03d38cc: '03d38cc843206f37d3fc9d3b14c5c97e75f479b4'   # 1.0.0 build 1, schema V10
+      SETUP_SHA_03d38cc: '102bd694ed653f5978e5a3fb9d84330180ca07160c1c6cf66f6084480f26fdc1'
+    steps:
+      - name: Checkout (test scripts and toolkit only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+
+      - name: Download the 7464511 installer
+        if: matrix.old == '7464511'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell_Setup-TEST-BUILD-${{ env.COMMIT_7464511 }}
+          path: ${{ runner.temp }}\old-setup
+          run-id: ${{ env.RUN_7464511 }}
+          github-token: ${{ github.token }}
+
+      - name: Download the 03d38cc installer (chain)
+        if: matrix.old == '03d38cc'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell_Setup-TEST-BUILD-${{ env.COMMIT_03d38cc }}
+          path: ${{ runner.temp }}\old-setup
+          run-id: ${{ env.RUN_03d38cc }}
+          github-token: ${{ github.token }}
+
+      - name: Download the 03d38cc release package (chain)
+        if: matrix.old == '03d38cc'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell-ReleaseCandidate-UNSIGNED-${{ env.COMMIT_03d38cc }}
+          path: ${{ runner.temp }}\old-rc
+          run-id: ${{ env.RUN_03d38cc }}
+          github-token: ${{ github.token }}
+
+      - name: Download the 7464511 release package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell-ReleaseCandidate-UNSIGNED-${{ env.COMMIT_7464511 }}
+          path: ${{ runner.temp }}\rc-7464511
+          run-id: ${{ env.RUN_7464511 }}
+          github-token: ${{ github.token }}
+
+      - name: Download the NEW (V11) release package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell-ReleaseCandidate-UNSIGNED-${{ env.NEW_COMMIT }}
+          path: ${{ runner.temp }}\new-rc
+          run-id: ${{ env.NEW_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Interrupted update and recovery (real services, real updater, populated V10 test store)
+        shell: pwsh
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          RECOVERY: ${{ matrix.recovery }}
+          INVALID: ${{ matrix.invalid }}
+          OLD: ${{ matrix.old }}
+        run: |
+          python --version
+          $old = @(Get-ChildItem "$env:RUNNER_TEMP\old-setup" -Recurse -Filter 'ClixSell_Setup.exe')[0].FullName
+          $rc7 = @(Get-ChildItem "$env:RUNNER_TEMP\rc-7464511" -Recurse -Filter 'ClixSell-*.zip')[0].FullName
+          $newZip = @(Get-ChildItem "$env:RUNNER_TEMP\new-rc" -Recurse -Filter 'ClixSell-*.zip')[0].FullName
+          $a = @('-OldInstaller', $old, '-NewReleaseZip', $newZip, '-WorkDir', "$env:RUNNER_TEMP\im", '-Scenario', $env:SCENARIO, '-Recovery', $env:RECOVERY)
+          if ($env:OLD -eq '03d38cc') {
+            $oldZip = @(Get-ChildItem "$env:RUNNER_TEMP\old-rc" -Recurse -Filter 'ClixSell-*.zip')[0].FullName
+            $a += @('-OldReleaseZip', $oldZip, '-MidReleaseZip', $rc7, '-ExpectedOldInstallerSha256', $env:SETUP_SHA_03d38cc, '-ExpectedOldCommit', $env:COMMIT_03d38cc)
+          } else {
+            $a += @('-OldReleaseZip', $rc7, '-ExpectedOldInstallerSha256', $env:SETUP_SHA_7464511, '-ExpectedOldCommit', $env:COMMIT_7464511)
+          }
+          if ($env:INVALID -eq 'yes') { $a += '-InvalidBackupCase' }
+          pwsh -NoProfile -File tools\windows_autoupdate_e2e\Test-InterruptedMigration.ps1 @a
+          if ($LASTEXITCODE -ne 0) { throw 'interrupted update test failed' }
+
+      - name: Upload the report and evidence (no key material, no database)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: ClixSell-V11-Interrupted-${{ matrix.scenario }}-${{ matrix.recovery }}-${{ matrix.invalid }}-${{ github.sha }}
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}\im\E2E-*.txt
+            ${{ runner.temp }}\im\evidence\*.json
+            ${{ runner.temp }}\im\evidence\*.txt
+            ${{ runner.temp }}\im\evidence\*.log
+            ${{ runner.temp }}\im\setup-*.log
