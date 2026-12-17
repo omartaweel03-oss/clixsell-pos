@@ -2,7 +2,7 @@
 # ClixSell end-to-end checks on DISPOSABLE demo databases only.
 #
 #   CLIXSELL_E2E=1 tools/e2e/run.sh <backend.jar> <flutter-web-build-dir> [suite ...]
-#   suites: api settings reports guardian full pos supplier purchase communication purchase-ui import-export shift store-ops store-ops-ui cheque-ui resilience offline-internet fx-ui fx-integrity pos-link ai   (default: all, in this order)
+#   suites: api settings reports guardian full pos supplier purchase communication purchase-ui import-export shift store-ops store-ops-ui cheque-ui resilience offline-internet fx-ui fx-integrity pos-link ai product-requests product-requests-off   (default: all, in this order)
 #
 # For every suite: a new folder from mktemp (outside the project) with a marker file and a
 # random token, a new backend started there with the demo profile on <folder>/e2e.db, the
@@ -17,12 +17,12 @@ if [ "${CLIXSELL_E2E:-}" != "1" ]; then
   echo "Refusing to run: set CLIXSELL_E2E=1 to confirm this is a test environment." >&2; exit 2
 fi
 if [ $# -lt 2 ]; then
-  echo "Usage: CLIXSELL_E2E=1 $0 <backend.jar> <flutter-web-build-dir> [api settings reports guardian full pos supplier purchase communication purchase-ui import-export shift store-ops store-ops-ui cheque-ui resilience offline-internet fx-ui fx-integrity pos-link ai]" >&2; exit 2
+  echo "Usage: CLIXSELL_E2E=1 $0 <backend.jar> <flutter-web-build-dir> [api settings reports guardian full pos supplier purchase communication purchase-ui import-export shift store-ops store-ops-ui cheque-ui resilience offline-internet fx-ui fx-integrity pos-link ai product-requests product-requests-off]" >&2; exit 2
 fi
 JAR=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 WEB=$(cd "$2" && pwd)
 shift 2
-SUITES=("$@"); [ ${#SUITES[@]} -eq 0 ] && SUITES=(api settings reports guardian full pos supplier purchase communication purchase-ui import-export shift store-ops store-ops-ui cheque-ui resilience offline-internet fx-ui fx-integrity pos-link ai)
+SUITES=("$@"); [ ${#SUITES[@]} -eq 0 ] && SUITES=(api settings reports guardian full pos supplier purchase communication purchase-ui import-export shift store-ops store-ops-ui cheque-ui resilience offline-internet fx-ui fx-integrity pos-link ai product-requests product-requests-off)
 [ -f "$JAR" ] || { echo "No such jar: $JAR" >&2; exit 2; }
 [ -f "$WEB/index.html" ] || { echo "Not a Flutter web build: $WEB" >&2; exit 2; }
 
@@ -103,13 +103,15 @@ for suite in "${SUITES[@]}"; do
   # Offline & Sync M1: "offline-internet" runs the backend with NO way out to the internet — every
   # proxy points to a closed local port and the proxy variables are removed — so any outbound call fails.
   NET=()
-  if [ "$suite" = "offline-internet" ] || [ "$suite" = "ai" ]; then
+  # product requests: switched ON only for this suite's disposable backend (the installation default stays OFF)
+  EXTRA=(); [ "$suite" = "product-requests" ] && EXTRA=("--clixsell.product-requests.enabled=true")
+  if [ "$suite" = "offline-internet" ] || [ "$suite" = "ai" ] || [ "$suite" = "product-requests" ] || [ "$suite" = "product-requests-off" ]; then
     NET=(env -u HTTP_PROXY -u CLIXSELL_GEMINI_API_KEY -u CLIXSELL_GEMINI_API_KEY_FILE -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy
          "JAVA_TOOL_OPTIONS=-Djava.net.useSystemProxies=false -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=9 -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 -DsocksProxyHost=127.0.0.1 -DsocksProxyPort=9")
   fi
   (cd "$WORK" && exec ${NET[@]+"${NET[@]}"} java -jar "$JAR" --spring.profiles.active=demo \
       "--spring.datasource.url=jdbc:sqlite:$DB?foreign_keys=on" "--clixsell.db.create-if-missing=true" "--clixsell.backup.dir=$WORK/backups" \
-      > "$OUT/backend.log" 2>&1) &
+      ${EXTRA[@]+"${EXTRA[@]}"} > "$OUT/backend.log" 2>&1) &
   BACKEND_PID=$!
   ready=0
   for _ in $(seq 1 150); do
@@ -149,6 +151,8 @@ for suite in "${SUITES[@]}"; do
     import-export) node "$HERE/import_export_ui.js" ;;
     pos-link) python3 "$HERE/pos_link_check.py" "$DB" ;;
     ai)       python3 "$HERE/ai_check.py" "$DB" ;;   # no AI key, no internet: AI refused clearly, POS unaffected
+    product-requests)     python3 "$HERE/product_requests_check.py" "$DB" on ;;    # V11, switched on for this test only
+    product-requests-off) python3 "$HERE/product_requests_check.py" "$DB" off ;;   # V11 default: off, POS unaffected
     *)        echo "Unknown suite: $suite"; false ;;
   esac > "$OUT/result.log" 2>&1
   status=$?

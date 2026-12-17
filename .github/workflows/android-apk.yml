@@ -15,6 +15,7 @@ on:
       - feature/graduation-gemini-identification  # photo identification (Gemini on the server); builds and tests only
       - feature/graduation-update-demo  # version 1.0.1+2 (versionCode 2); builds and tests only
       - feature/graduation-autonomous-completion  # persistent TEST signing, update notice; builds and tests only
+      - feature/product-requests-v11  # version 1.0.2+3 (versionCode 3), product requests; builds and tests only
   workflow_dispatch: {}
 
 permissions:
@@ -248,25 +249,34 @@ jobs:
               -storepass:env KP -keypass:env KP -noprompt
           done
 
-      - name: Build DEMO APKs versionCode N and N+1 with key A; re-sign N+1 with key B
+      - name: Build DEMO APKs with key A - OLD = the previous release commit (versionCode 2), NEW = this commit; re-sign NEW with key B
+        env:
+          OLD_APK_COMMIT: '4345a896e8779a2ac3fd26f274e71ba14ee9f011'   # 1.0.1+2, the last delivered APK source
         run: |
           set -euo pipefail
           code=$(sed -n 's/^version: *[0-9.]*+\([0-9]*\).*/\1/p' pubspec.yaml)
           export CLIXSELL_ANDROID_TEST_KEYSTORE="$RUNNER_TEMP/test-A.p12" CLIXSELL_ANDROID_TEST_KEY_ALIAS=clixsell-test
           export CLIXSELL_ANDROID_TEST_KEYSTORE_PASSWORD="$KS_PW" CLIXSELL_ANDROID_TEST_KEY_PASSWORD="$KS_PW"
           mkdir -p "$RUNNER_TEMP/apks"
-          for n in "$code" "$((code + 1))"; do
+          # OLD: the real previous source (not this commit with a lower number), built with the same disposable key
+          git fetch --no-tags --depth 1 origin "$OLD_APK_COMMIT"
+          git worktree add --detach "$RUNNER_TEMP/old-src" "$OLD_APK_COMMIT"
+          oldcode=$(sed -n 's/^version: *[0-9.]*+\([0-9]*\).*/\1/p' "$RUNNER_TEMP/old-src/pubspec.yaml")
+          [ "$oldcode" -lt "$code" ] || { echo "old versionCode $oldcode is not lower than $code"; exit 1; }
+          (cd "$RUNNER_TEMP/old-src" && flutter pub get --enforce-lockfile && \
             flutter build apk --release --target-platform android-x64 --android-project-arg=clixsellDemo=true \
-              --dart-define=CLIXSELL_DEMO=true --dart-define=CLIXSELL_VERSION_CODE=$n --build-number=$n
-            cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/apks/v$n.apk"
-          done
+              --dart-define=CLIXSELL_DEMO=true --dart-define=CLIXSELL_VERSION_CODE=$oldcode)
+          cp "$RUNNER_TEMP/old-src/build/app/outputs/flutter-apk/app-release.apk" "$RUNNER_TEMP/apks/v$oldcode.apk"
+          flutter build apk --release --target-platform android-x64 --android-project-arg=clixsellDemo=true \
+            --dart-define=CLIXSELL_DEMO=true --dart-define=CLIXSELL_VERSION_CODE=$code
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/apks/v$code.apk"
           as="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          cp "$RUNNER_TEMP/apks/v$((code + 1)).apk" "$RUNNER_TEMP/apks/other-key.apk"
+          cp "$RUNNER_TEMP/apks/v$code.apk" "$RUNNER_TEMP/apks/other-key.apk"
           KP="$KS_PW" "$as" sign --ks "$RUNNER_TEMP/test-B.p12" --ks-pass env:KP --ks-key-alias clixsell-test "$RUNNER_TEMP/apks/other-key.apk"
-          for f in v$code v$((code + 1)) other-key; do echo "== $f"; "$as" verify --print-certs "$RUNNER_TEMP/apks/$f.apk" | grep -E "DN:|SHA-256"; done
+          for f in v$oldcode v$code other-key; do echo "== $f"; "$as" verify --print-certs "$RUNNER_TEMP/apks/$f.apk" | grep -E "DN:|SHA-256"; done
           rm -f "$RUNNER_TEMP"/test-*.p12
-          echo "OLD_APK=$RUNNER_TEMP/apks/v$code.apk" >> "$GITHUB_ENV"
-          echo "NEW_APK=$RUNNER_TEMP/apks/v$((code + 1)).apk" >> "$GITHUB_ENV"
+          echo "OLD_APK=$RUNNER_TEMP/apks/v$oldcode.apk" >> "$GITHUB_ENV"
+          echo "NEW_APK=$RUNNER_TEMP/apks/v$code.apk" >> "$GITHUB_ENV"
 
       - name: Enable KVM (hardware acceleration for the emulator)
         run: |

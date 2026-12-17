@@ -13,7 +13,7 @@
 
     <groupId>com.clixsell</groupId>
     <artifactId>clixsell-backend</artifactId>
-    <version>1.0.1</version>
+    <version>1.0.2</version>
     <name>ClixSell POS Backend</name>
     <description>REST API and business logic for the ClixSell POS system (Products module)</description>
 

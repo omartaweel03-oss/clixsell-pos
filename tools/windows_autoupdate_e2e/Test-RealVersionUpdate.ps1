@@ -4,16 +4,18 @@
 .DESCRIPTION
   Unlike Test-AutoUpdateE2E.ps1 (derived variants of ONE release), this test uses two REAL releases built by CI from
   their own commits:
-    OLD = the previously delivered installer (Android-integrated, commit 03d38cc, build 1), installed exactly like the
-          owner's computer: store server, PRODUCTION configuration (no update settings).
-    NEW = the release package of THIS commit (Gemini-enabled + update screen, build 2).
+    OLD = a previously delivered installer, installed exactly like the owner's computer: store server, PRODUCTION
+          configuration (no update settings). Default: commit 03d38cc, build 1, schema V10 (no Gemini, no update
+          screen). With -OldHasUpdateFeatures it can be 7464511 (1.0.1 build 2, schema V10, Gemini + update screen).
+    NEW = the release package of THIS commit (1.0.2 build 3, schema V11: product requests, switched OFF by default).
   It drives the update ONLY through the owner toolkit (tools\graduation_update_demo, run with Windows PowerShell 5.1)
   and the INSTALLED ClixSellUpdater service:
     production -> DISABLED, no request; toolkit feed (TEST key, signed manifest, verify-package); enable refused while a
     shift is open; same-version setup enables TEST updates; open shift -> DEFERRED; idle (real 10-minute quiet period,
     nothing shortened) -> INSTALLED; data identical (2 stores, 6 accounts, 70 products, suppliers, cash/card sales,
     returns, suspended invoices, reports); backup + integrity; Gemini endpoints present and "not configured" does not
-    break selling; schema V10; desktop app starts before and after.
+    break selling; schema V(old) -> V(new) with the V11 migration checks (migration backup, V10 backup still readable
+    by the OLD program, product requests OFF by default); desktop app starts before and after.
   Recovery: tampered package -> REJECTED; old release re-signed -> DOWNGRADE REJECTED; postponed in the app -> no
   check; "check now" -> broken release -> automatic ROLLBACK (download progress seen in the app API); restore script ->
   production/DISABLED; feed stopped. The TEST key is created inside the work folder and never leaves the runner.
@@ -27,9 +29,13 @@ param(
   [Parameter(Mandatory = $true)][string]$WorkDir,
   [string]$ExpectedOldInstallerSha256 = '102bd694ed653f5978e5a3fb9d84330180ca07160c1c6cf66f6084480f26fdc1',
   [string]$ExpectedOldCommit = '03d38cc843206f37d3fc9d3b14c5c97e75f479b4',
+  [int]$ExpectedOldSchema = 10,
+  [int]$ExpectedNewSchema = 11,
+  [switch]$OldHasUpdateFeatures,          # OLD already has /api/ai/status and /api/system/update-status (7464511)
   [int]$FeedPort = 18765
 )
 $ErrorActionPreference = 'Stop'
+$OldLabel = $ExpectedOldCommit.Substring(0, 7)
 Set-StrictMode -Version 2.0
 if (-not $env:GITHUB_ACTIONS -and -not $env:CLIXSELL_E2E_DISPOSABLE_MACHINE) {
   throw 'refusing to run: this test installs services and is only for disposable machines (GitHub Actions runners)'
@@ -218,12 +224,14 @@ function Test-AppStarts([string]$Label) {
   if ($running) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
 }
 
-# ── a broken build-3 release derived from NEW (TEST only; for tamper / rollback) ────────────────
+# ── a broken release one build above NEW (TEST only; for tamper / rollback) ────────────────
 function New-BrokenVariant {
   $dir = Join-Path $WorkDir 'variant-broken'
   Expand-Archive -LiteralPath $NewReleaseZip -DestinationPath $dir
   $info = Get-Content -Raw (Join-Path $dir 'release.json') | ConvertFrom-Json
-  $info.version = '1.0.2'; $info.build = 3; $info.sourceCommit = 'e2e0000000000000000000000000000000000003'
+  $vp = "$($info.version)".Split('.'); $vp[2] = [string]([int]$vp[2] + 1)
+  $info.version = ($vp -join '.'); $info.build = [int]$info.build + 1; $info.sourceCommit = 'e2e0000000000000000000000000000000000003'
+  $script:BrokenLabel = "$($info.version) build $($info.build)"
   Write-Utf8 (Join-Path $dir 'release.json') ($info | ConvertTo-Json -Depth 10)
   Write-Utf8 (Join-Path $dir 'server\clixsell-backend.jar') 'E2E TEST: deliberately broken server (not a jar)'
   $root = (Resolve-Path -LiteralPath $dir).Path.TrimEnd('\') + '\'
@@ -232,7 +240,7 @@ function New-BrokenVariant {
     if ($rel -ne 'SHA256SUMS') { "$(Sha $_.FullName)  $rel" }
   })
   Write-Utf8 (Join-Path $dir 'SHA256SUMS') (($lines -join "`n") + "`n")
-  $zip = Join-Path $WorkDir 'ClixSell-Release-1.0.2-e2e0000.zip'
+  $zip = Join-Path $WorkDir "ClixSell-Release-$($info.version)-e2e0000.zip"
   Compress-Archive -Path (Join-Path $dir '*') -DestinationPath $zip -CompressionLevel Fastest
   Remove-Item -Recurse -Force -LiteralPath $dir
   $zip
@@ -257,7 +265,7 @@ try {
   Check ($toolkitText -notmatch '-----BEGIN|AIza[0-9A-Za-z_-]{20,}|password\s*=\s*[''"][^''"]+[''"]') 'toolkit contains no key material, API key or embedded password'
 
   $oldSha = Sha $OldInstaller
-  Must ($oldSha -eq $ExpectedOldInstallerSha256) "OLD installer is the delivered 03d38cc TEST BUILD (SHA-256 $oldSha)"
+  Must ($oldSha -eq $ExpectedOldInstallerSha256) "OLD installer is the delivered $OldLabel TEST BUILD (SHA-256 $oldSha)"
   $tmp = Join-Path $WorkDir 'rj'
   New-Item -ItemType Directory -Path $tmp -Force | Out-Null
   Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -271,9 +279,10 @@ try {
   $NewDir = "$($New.version)-$("$($New.sourceCommit)".Substring(0, 7))"
   Note "OLD release: $OldDir build $($Old.build) schema $($Old.schemaLatest) commit $($Old.sourceCommit)"
   Note "NEW release: $NewDir build $($New.build) schema $($New.schemaLatest) commit $($New.sourceCommit)"
-  Must ("$($Old.sourceCommit)" -eq $ExpectedOldCommit) 'OLD release package is from commit 03d38cc'
+  Must ("$($Old.sourceCommit)" -eq $ExpectedOldCommit) "OLD release package is from commit $OldLabel"
   Must ([int]$New.build -gt [int]$Old.build) "NEW build $($New.build) is higher than OLD build $($Old.build) (anti-downgrade allows it)"
-  Check ("$($New.schemaLatest)" -eq "$($Old.schemaLatest)" -and "$($New.schemaLatest)" -eq 'V10') "both releases use database schema $($New.schemaLatest) (no migration in this update)"
+  $Migrates = $ExpectedNewSchema -gt $ExpectedOldSchema
+  Must ("$($Old.schemaLatest)" -eq "V$ExpectedOldSchema" -and "$($New.schemaLatest)" -eq "V$ExpectedNewSchema") "release schemas: OLD $($Old.schemaLatest), NEW $($New.schemaLatest) (expected V$ExpectedOldSchema -> V$ExpectedNewSchema$(if ($Migrates) { ': this update runs a database migration' } else { ': no migration' }))"
 
   # ═══ 1. OLD installed like the owner's computer: store server, production configuration ═══
   $script:SysPassword = 'E2e-Sys-Admin-' + (Get-Random -Minimum 100000 -Maximum 999999)
@@ -341,13 +350,20 @@ try {
   }
   Close-Shift $script:Stores[1]
   $ready = Invoke-RestMethod "$Api/system/update-readiness"
-  Check ([int]$ready.schemaVersion -eq 10) "OLD database schema V$($ready.schemaVersion)"
+  Check ([int]$ready.schemaVersion -eq $ExpectedOldSchema) "OLD database schema V$($ready.schemaVersion)"
   $sh1 = Hdr (Login $script:Stores[0].Admin $script:Pw[$script:Stores[0].Admin])
   $aiOld = Get-Code 'GET' '/ai/status' $sh1
-  Note "OLD /api/ai/status -> HTTP $($aiOld.Code) (Gemini endpoints do not exist in the old version)"
-  Check ($aiOld.Code -eq 404) 'OLD version has no Gemini endpoint (HTTP 404)'
   $usOld = Get-Code 'GET' '/system/update-status' $sh1
-  Check ($usOld.Code -eq 404) "OLD version has no in-app update status (HTTP $($usOld.Code))"
+  if ($OldHasUpdateFeatures) {
+    Check ($aiOld.Code -eq 200) "OLD version already has the Gemini status endpoint (HTTP $($aiOld.Code))"
+    Check ($usOld.Code -eq 200) "OLD version already has the in-app update status (HTTP $($usOld.Code))"
+  } else {
+    Note "OLD /api/ai/status -> HTTP $($aiOld.Code) (Gemini endpoints do not exist in the old version)"
+    Check ($aiOld.Code -eq 404) 'OLD version has no Gemini endpoint (HTTP 404)'
+    Check ($usOld.Code -eq 404) "OLD version has no in-app update status (HTTP $($usOld.Code))"
+  }
+  $prOld = Get-Code 'GET' '/product-requests/status' $sh1
+  Check ($prOld.Code -eq 404) "OLD version has no product requests (HTTP $($prOld.Code))"
 
   # ═══ 3. production installation: updates DISABLED, nothing requested ═══
   $i = Get-Inspect
@@ -393,7 +409,7 @@ try {
   Start-Sleep -Seconds 70
   $mark = @(Get-LogLines).Count
   $r = Invoke-Toolkit '4-Enable-ClixSellTestUpdates.ps1' @('-Method', 'Setup', '-Installer', $OldInstaller, '-InstallerSha256', $ExpectedOldInstallerSha256, '-DemoDir', $DemoDir, '-Port', "$FeedPort", '-Confirm', 'YES')
-  Must ($r.Code -eq 0) "TEST updates enabled by re-running the SAME 03d38cc setup (repair) with /UPDATECONFIG /UPDATETRUST (exit $($r.Code))"
+  Must ($r.Code -eq 0) "TEST updates enabled by re-running the SAME $OldLabel setup (repair) with /UPDATECONFIG /UPDATETRUST (exit $($r.Code))"
   Must (Wait-Health) 'store server healthy after the same-version setup'
   Check ((Get-CurrentDir) -eq $OldDir) "still $OldDir (same-version setup installs nothing new)"
   $i = Get-Inspect
@@ -450,14 +466,37 @@ try {
   $x = Get-UpdaterXml
   Check ($x -match [regex]::Escape("\versions\$NewDir\updater\clixsell-updater.jar")) "updater service now runs the NEW updater (versions\$NewDir)"
   $ready = Invoke-RestMethod "$Api/system/update-readiness"
-  Check ([int]$ready.schemaVersion -eq 10) "database schema still V$($ready.schemaVersion) (no V11)"
+  Check ([int]$ready.schemaVersion -eq $ExpectedNewSchema) "database schema V$($ready.schemaVersion) after the update (expected V$ExpectedNewSchema)"
   $bk = @(Get-ChildItem (Join-Path $DataDir 'backups') -Directory -Filter "update-$OldDir-to-$NewDir-*")
   Check ($bk.Count -eq 1) "pre-update backup folder $(if ($bk.Count) { $bk[0].Name })"
   if ($bk.Count) {
     $rec = Get-Content -Raw (Join-Path $bk[0].FullName 'BACKUP.json') | ConvertFrom-Json
     $ok = $true
     foreach ($pp in $rec.sha256.PSObject.Properties) { if ((Sha (Join-Path $bk[0].FullName $pp.Name)) -ne $pp.Value) { $ok = $false } }
-    Check ($ok -and "$($rec.integrityCheck)" -match 'integrity ok, schema V10') "backup copy matches its SHA-256 and passed the integrity check ($($rec.integrityCheck))"
+    Check ($ok -and "$($rec.integrityCheck)" -match "integrity ok, schema V$ExpectedOldSchema\b") "backup copy matches its SHA-256 and passed the integrity check ($($rec.integrityCheck))"
+    if ($Migrates) {
+      # recovery path: the pre-update V10 backup must still be readable by the OLD program, which stays installed in
+      # versions\$OldDir. Checked on a temporary COPY with the OLD runtime and OLD server's read-only db-check.
+      $dbName = @($rec.sha256.PSObject.Properties | ForEach-Object Name | Where-Object { $_ -like '*.db' }) | Select-Object -First 1
+      $oldJava = Join-Path $AppDir "versions\$OldDir\runtime\bin\java.exe"
+      $oldJar = Join-Path $AppDir "versions\$OldDir\server\clixsell-backend.jar"
+      if ($dbName -and (Test-Path -LiteralPath $oldJava) -and (Test-Path -LiteralPath $oldJar)) {
+        $tmpDb = Join-Path $WorkDir 'old-binary-check'
+        New-Item -ItemType Directory -Path $tmpDb -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $bk[0].FullName $dbName) -Destination (Join-Path $tmpDb $dbName)
+        $ErrorActionPreference = 'Continue'
+        $out = @(& $oldJava "-Dorg.sqlite.tmpdir=$tmpDb" -jar $oldJar db-check --database (Join-Path $tmpDb $dbName) 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        $last = ($out | Where-Object { $_ -match 'schema V' } | Select-Object -Last 1)
+        Check ($code -eq 0 -and "$last" -match "schema V$ExpectedOldSchema\b") "the OLD program ($OldDir) reads the pre-update V$ExpectedOldSchema backup: db-check exit $code ($last)"
+        Remove-Item -Recurse -Force -LiteralPath $tmpDb -ErrorAction SilentlyContinue
+      } else { Check $false "OLD program kept for recovery (versions\$OldDir runtime + server) and backup database present ($dbName)" }
+    }
+  }
+  if ($Migrates) {
+    $mb = @(Get-ChildItem -LiteralPath $DataDir -Recurse -File -Filter "clixsell-backup-before-v$ExpectedNewSchema-*" -ErrorAction SilentlyContinue)
+    Check ($mb.Count -ge 1) "the V$ExpectedNewSchema migration wrote and checked its own backup before changing anything ($(if ($mb.Count) { $mb[0].Name } else { 'none found' }))"
   }
   $r = Invoke-Toolkit 'Test-ClixSellAfterUpdate.ps1' @('-ExpectedBuild', "$($New.build)", '-ExpectedCommit', "$($New.sourceCommit)")
   Check ($r.Code -eq 0) "toolkit after-update check passed (version, registry, health, backup SHA-256, db-check on a temporary copy) (exit $($r.Code))"
@@ -469,6 +508,12 @@ try {
   $sh1 = Hdr (Login $script:Stores[0].Admin $script:Pw[$script:Stores[0].Admin])
   $ai = Get-Code 'GET' '/ai/status' $sh1
   Check ($ai.Code -eq 200 -and $ai.Content -match '"state"\s*:\s*"NOT_CONFIGURED"') "NEW Gemini endpoint present: /api/ai/status -> $($ai.Code) $($ai.Content)"
+  if ($ExpectedNewSchema -ge 11) {
+    $pr = Get-Code 'GET' '/product-requests/status' $sh1
+    Check ($pr.Code -eq 200 -and $pr.Content -match '"enabled"\s*:\s*false') "product requests exist but are OFF by default after the update: /api/product-requests/status -> $($pr.Code) $($pr.Content)"
+    $prSubmit = Invoke-WebRequest -Method Post "$Api/product-requests" -Headers (Hdr (Login $script:Stores[0].Cashier $script:Pw[$script:Stores[0].Cashier])) -Form @{ clientRequestId = 'e2e-upgrade-0001'; name = 'X'; source = 'MANUAL' } -SkipHttpErrorCheck
+    Check ([int]$prSubmit.StatusCode -ne 201 -and [int]$prSubmit.StatusCode -ne 200) "a request cannot be sent while the feature is OFF (HTTP $($prSubmit.StatusCode))"
+  }
   $us = Invoke-RestMethod "$Api/system/update-status" -Headers $sh1
   Check ([int]$us.running.build -eq [int]$New.build -and "$($us.installation.updatedBy)" -eq 'clixsell-updater') "in-app update status: running build $($us.running.build), installed by the updater from $($us.installation.previousVersionDir)"
   $cashierCode = (Get-Code 'GET' '/system/update-status' (Hdr (Login $script:Stores[0].Cashier $script:Pw[$script:Stores[0].Cashier]))).Code
@@ -484,7 +529,7 @@ try {
   # ═══ 10. recovery: tampered package, downgrade, postpone, check now -> broken release -> rollback ═══
   $broken = New-BrokenVariant
   $r = Invoke-Toolkit '3-New-ClixSellDemoUpdateFeed.ps1' @('-ReleaseZip', $broken, '-DemoDir', $DemoDir, '-Sequence', '2', '-Port', "$FeedPort")
-  Must ($r.Code -eq 0) 'feed: broken build-3 TEST release signed (sequence 2)'
+  Must ($r.Code -eq 0) "feed: broken $script:BrokenLabel TEST release signed (sequence 2)"
   $feedZip = Join-Path $DemoDir "feed\$(Split-Path -Leaf $broken)"
   $fs = [IO.File]::Open($feedZip, 'Open', 'ReadWrite')
   try { [void]$fs.Seek([long]($fs.Length / 2), 'Begin'); $bt = $fs.ReadByte(); [void]$fs.Seek(-1, 'Current'); $fs.WriteByte(($bt -bxor 0xFF)) } finally { $fs.Dispose() }
@@ -509,7 +554,7 @@ try {
   Check ($o.Outcome -eq 'REJECTED' -and $o.Line -match 'not newer' -and (Get-CurrentDir) -eq $NewDir) "DOWNGRADE to the old build REJECTED even with a valid signature: $($o.Line)"
 
   $r = Invoke-Toolkit '3-New-ClixSellDemoUpdateFeed.ps1' @('-ReleaseZip', $broken, '-DemoDir', $DemoDir, '-Sequence', '4', '-Port', "$FeedPort")
-  Must ($r.Code -eq 0) 'feed: broken build-3 TEST release signed again, untampered (sequence 4)'
+  Must ($r.Code -eq 0) "feed: broken $script:BrokenLabel TEST release signed again, untampered (sequence 4)"
   $pp = Get-Code 'POST' '/system/update-status/postpone' $sh1 '{"hours":1}'
   Check ($pp.Code -eq 200) "store administrator postponed automatic updates for 1 hour in the app (HTTP $($pp.Code))"
   $feedMark = @(Get-FeedLines).Count

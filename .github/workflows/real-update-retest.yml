@@ -71,7 +71,7 @@ jobs:
           Write-Host "old installer: $old ($((Get-FileHash $old -Algorithm SHA256).Hash))"
           Write-Host "old release  : $oldZip"
           Write-Host "new release  : $newZip ($((Get-FileHash $newZip -Algorithm SHA256).Hash)) from run $env:NEW_RUN_ID, commit $env:NEW_COMMIT"
-          pwsh -NoProfile -File tools\windows_autoupdate_e2e\Test-RealVersionUpdate.ps1 -OldInstaller $old -OldReleaseZip $oldZip -NewReleaseZip $newZip -WorkDir "$env:RUNNER_TEMP\real"
+          pwsh -NoProfile -File tools\windows_autoupdate_e2e\Test-RealVersionUpdate.ps1 -OldInstaller $old -OldReleaseZip $oldZip -NewReleaseZip $newZip -WorkDir "$env:RUNNER_TEMP\real" -ExpectedOldSchema 10 -ExpectedNewSchema 10
           if ($LASTEXITCODE -ne 0) { throw 'real version update test failed' }
 
       - name: Upload the report, logs and screenshots (no key material)

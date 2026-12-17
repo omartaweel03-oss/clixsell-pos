@@ -16,6 +16,7 @@ on:
       - feature/graduation-gemini-identification  # photo identification (Gemini on the server); Windows builds and tests only
       - feature/graduation-update-demo  # in-app update status + owner demo toolkit + REAL 03d38cc -> this commit update test; builds and tests only
       - feature/graduation-autonomous-completion  # autonomous completion (Android update notice, AI matching, toolkit); builds and tests only, NOT a new demo target
+      - feature/product-requests-v11  # V11 product requests (1.0.2 build 3, schema V11); builds and tests only, NOT merged, NOT a demo target
     paths-ignore:                         # a fix to ONLY the real-update test/toolkit re-runs real-update-retest.yml (reuses the build)
       - tools/windows_autoupdate_e2e/Test-RealVersionUpdate.ps1
       - tools/graduation_update_demo/**
@@ -418,7 +419,8 @@ jobs:
           Write-Host "old installer: $old ($((Get-FileHash $old -Algorithm SHA256).Hash))"
           Write-Host "old release  : $oldZip"
           Write-Host "new release  : $newZip ($((Get-FileHash $newZip -Algorithm SHA256).Hash))"
-          pwsh -NoProfile -File tools\windows_autoupdate_e2e\Test-RealVersionUpdate.ps1 -OldInstaller $old -OldReleaseZip $oldZip -NewReleaseZip $newZip -WorkDir "$env:RUNNER_TEMP\real"
+          # this commit is schema V11, so the 03d38cc (V10) -> this commit update also runs the V11 migration
+          pwsh -NoProfile -File tools\windows_autoupdate_e2e\Test-RealVersionUpdate.ps1 -OldInstaller $old -OldReleaseZip $oldZip -NewReleaseZip $newZip -WorkDir "$env:RUNNER_TEMP\real" -ExpectedOldSchema 10 -ExpectedNewSchema 11
           if ($LASTEXITCODE -ne 0) { throw 'real version update test failed' }
 
       - name: Upload the report, logs and screenshots (no key material)
@@ -426,6 +428,74 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: ClixSell-RealVersionUpdate-${{ github.sha }}
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}\real\E2E-*.txt
+            ${{ runner.temp }}\real\setup-*.log
+            ${{ runner.temp }}\real\logs\*.log
+            ${{ runner.temp }}\real\app-*.png
+
+  real-version-update-v10:
+    # V10 -> V11: the same real update, starting from the 1.0.1 build 2 demonstration target (commit 7464511, run
+    # 49837861480, schema V10, Gemini + update screen), as installed for the graduation demonstration. The update to
+    # THIS commit (1.0.2 build 3) runs the V11 migration; the job checks schema V11, the migration backup, that the
+    # pre-update V10 backup is still readable by the OLD program, data unchanged, product requests OFF by default,
+    # tamper/downgrade/rollback. The TEST key is created and deleted inside the job (ephemeral, never uploaded).
+    name: REAL version update 7464511 (V10) -> this commit (V11) (disposable runner)
+    needs: windows-installer
+    runs-on: windows-2022
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read                       # only to download the earlier run's artifacts (read-only)
+    env:
+      OLD_RUN_ID: '49837861480'
+      OLD_COMMIT: '7464511c338e8285088de754a8e121021296a1ad'
+      OLD_SETUP_SHA256: '39b182cc8ef483c5fe56b6875a2cba7c8ed223abf82477f65afa5f8929ca4e70'
+    steps:
+      - name: Checkout (test script and toolkit only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+
+      - name: Download the OLD installer (7464511, earlier run)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell_Setup-TEST-BUILD-${{ env.OLD_COMMIT }}
+          path: ${{ runner.temp }}\old-setup
+          run-id: ${{ env.OLD_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Download the OLD release package (7464511, earlier run; used for the downgrade attempt)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell-ReleaseCandidate-UNSIGNED-${{ env.OLD_COMMIT }}
+          path: ${{ runner.temp }}\old-rc
+          run-id: ${{ env.OLD_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Download the NEW release package (this commit)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: ClixSell-ReleaseCandidate-UNSIGNED-${{ github.sha }}
+          path: ${{ runner.temp }}\new-rc
+
+      - name: Real version-to-version automatic update
+        shell: pwsh
+        run: |
+          $old = @(Get-ChildItem "$env:RUNNER_TEMP\old-setup" -Recurse -Filter 'ClixSell_Setup.exe')[0].FullName
+          $oldZip = @(Get-ChildItem "$env:RUNNER_TEMP\old-rc" -Recurse -Filter 'ClixSell-*.zip')[0].FullName
+          $newZip = @(Get-ChildItem "$env:RUNNER_TEMP\new-rc" -Recurse -Filter 'ClixSell-*.zip')[0].FullName
+          Write-Host "old installer: $old ($((Get-FileHash $old -Algorithm SHA256).Hash))"
+          Write-Host "old release  : $oldZip"
+          Write-Host "new release  : $newZip ($((Get-FileHash $newZip -Algorithm SHA256).Hash))"
+          pwsh -NoProfile -File tools\windows_autoupdate_e2e\Test-RealVersionUpdate.ps1 -OldInstaller $old -OldReleaseZip $oldZip -NewReleaseZip $newZip -WorkDir "$env:RUNNER_TEMP\real" -ExpectedOldInstallerSha256 $env:OLD_SETUP_SHA256 -ExpectedOldCommit $env:OLD_COMMIT -ExpectedOldSchema 10 -ExpectedNewSchema 11 -OldHasUpdateFeatures
+          if ($LASTEXITCODE -ne 0) { throw 'real version update test failed' }
+
+      - name: Upload the report, logs and screenshots (no key material)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: ClixSell-RealVersionUpdate-V10-V11-${{ github.sha }}
           if-no-files-found: warn
           retention-days: 30
           path: |
