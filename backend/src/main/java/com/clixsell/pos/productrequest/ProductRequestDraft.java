@@ -18,5 +18,5 @@ public record ProductRequestDraft(
         Source source) {
 
     /** Where the suggestion came from. */
-    public enum Source { PHOTO_AI, MANUAL }
+    public enum Source { PHOTO_AI, BARCODE_SCAN, MANUAL }
 }

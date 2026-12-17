@@ -52,6 +52,14 @@ class DatabaseCheckToolTest {
     }
 
     @Test
+    void v11RecordedButIncomplete_fails() throws Exception {
+        RestoreToolTest.sql(db, "DROP TRIGGER trg_product_requests_update");
+        Run r = check("--database", db.toString());
+        assertThat(r.code()).as(r.out()).isEqualTo(1);
+        assertThat(r.out()).isEqualTo("FAILED schema V11 is recorded but its tables or triggers are incomplete");
+    }
+
+    @Test
     void damagedDatabase_fails() throws Exception {
         long size = Files.size(db);
         try (RandomAccessFile f = new RandomAccessFile(db.toFile(), "rw")) {

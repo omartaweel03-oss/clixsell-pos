@@ -115,24 +115,28 @@ class ProductRequestPreparationTest {
         assertEquals(Decision.NOT_FOUND, ProductRequestPolicy.cancel(OTHER_CASHIER, mine));
     }
 
+    /**
+     * Replaces the former "V11 forbidden" guard (owner approval for an isolated branch): V11 exists exactly once, it is
+     * the newest migration, it is strictly additive (no ALTER, DROP, rename or DELETE of anything existing) and no
+     * historical migration file changed name.
+     */
     @Test
-    void notReachableByUsers() throws Exception {
-        // Preparation only: no Spring component, no controller in this package.
-        for (Class<?> c : List.of(ProductRequestValidator.class, ProductRequestPolicy.class, ProductRequestStatus.class)) {
-            assertEquals(0, c.getAnnotations().length, c.getSimpleName() + " must not be a Spring bean or controller");
-        }
+    void v11IsTheOnlyNewMigrationAndIsStrictlyAdditive() throws Exception {
         var main = backendDir().resolve("src/main");
-        var pkg = main.resolve("java/com/clixsell/pos/productrequest");
-        try (var files = java.nio.file.Files.list(pkg)) {
-            for (var f : files.toList()) {
-                String src = java.nio.file.Files.readString(f);
-                assertFalse(src.contains("@RestController") || src.contains("@Controller") || src.contains("@Component")
-                        || src.contains("@Service") || src.contains("@RequestMapping"), f + " must stay unreachable");
-            }
-        }
+        List<String> names;
         try (var mig = java.nio.file.Files.walk(main)) {
-            assertTrue(mig.noneMatch(p -> p.getFileName().toString().startsWith("V11")), "V11 is not approved: no migration file");
+            names = mig.map(p -> p.getFileName().toString()).filter(n -> n.matches("V\\d+__.*\\.(java|sql)")).sorted().toList();
         }
+        assertEquals(List.of("V10__multi_currency.java", "V11__product_requests.java", "V1__initial_schema.sql", "V2__multi_store.java",
+                "V3__sales.sql", "V4__cost_price.java", "V5__guardian_mode.java", "V6__purchase_orders.java", "V7__store_operations.java",
+                "V8__sync_outbox.java", "V9__user_email.java"), names, "exactly V1..V11; no V12, no renamed history");
+        String v11 = java.nio.file.Files.readString(main.resolve("java/db/migration/V11__product_requests.java"));
+        String steps = v11.substring(v11.indexOf("static final List<String> STEPS"), v11.indexOf("public static int stepCount()"));
+        for (String forbidden : List.of("ALTER TABLE", "DROP ", "RENAME", "DELETE FROM", "INSERT INTO", "UPDATE products", "UPDATE users")) {
+            assertFalse(steps.toUpperCase(java.util.Locale.ROOT).contains(forbidden), "V11 must stay additive: found " + forbidden);
+        }
+        assertTrue(steps.contains("CREATE TABLE product_requests") && steps.contains("CREATE TABLE product_request_events"));
+        assertEquals(2, steps.split("CREATE TABLE ").length - 1, "exactly two new tables");
     }
 
     /** Tests run in backend/target/test-work; find the backend folder (the one holding pom.xml). */

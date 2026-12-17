@@ -42,7 +42,7 @@ class BackupPreservationTest {
             com.clixsell.pos.backup.BackupWalSnapshotTest.class,
             com.clixsell.pos.v7.V7MigrationValidationTest.class, com.clixsell.pos.v9.V9MigrationValidationTest.class,
             com.clixsell.pos.backup.BackupDownloadApiTest.class, com.clixsell.pos.backup.RestoreToolTest.class,
-            com.clixsell.pos.v10.V10MigrationValidationTest.class);
+            com.clixsell.pos.v10.V10MigrationValidationTest.class, com.clixsell.pos.v11.V11MigrationValidationTest.class);
 
     private final Random random = new Random();
 

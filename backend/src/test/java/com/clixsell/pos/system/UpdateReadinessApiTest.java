@@ -50,7 +50,7 @@ class UpdateReadinessApiTest extends ApiTestBase {
                 .andExpect(jsonPath("$.reasons").isEmpty())
                 .andExpect(jsonPath("$.openShifts").value(0))
                 .andExpect(jsonPath("$.writesInProgress").value(0))
-                .andExpect(jsonPath("$.schemaVersion").value(10))
+                .andExpect(jsonPath("$.schemaVersion").value(11))
                 .andExpect(jsonPath("$.serverVersion").isString());
         // IPv6 loopback too
         mvc.perform(get(URL).with(r -> { r.setRemoteAddr("::1"); return r; })).andExpect(status().isOk());

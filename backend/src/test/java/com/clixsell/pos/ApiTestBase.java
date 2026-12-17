@@ -103,6 +103,11 @@ public abstract class ApiTestBase {
                     s.executeUpdate("DELETE FROM " + table);
                 }
                 s.executeUpdate("DELETE FROM sqlite_sequence WHERE name IN ('store_applied_rates', 'fx_published_rates', 'fx_audit')");
+                // V11 product requests (they reference users, stores and, by id only, products)
+                for (String table : List.of("product_request_events", "product_requests")) {
+                    s.executeUpdate("DELETE FROM " + table);
+                }
+                s.executeUpdate("DELETE FROM sqlite_sequence WHERE name IN ('product_requests', 'product_request_events')");
                 for (String table : List.of("sync_attempt_log", "sync_outbox", "sync_baseline")) {
                     s.executeUpdate("DELETE FROM " + table);
                 }

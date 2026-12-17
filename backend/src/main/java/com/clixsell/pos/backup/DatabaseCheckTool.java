@@ -57,6 +57,16 @@ public final class DatabaseCheckTool {
                     r.next();
                     schema = r.getInt(1);
                 }
+                if (schema >= 11) {
+                    // V11 (product requests) is recorded as applied: its tables and protective triggers must all be there
+                    try (ResultSet r = s.executeQuery("SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name IN "
+                            + "('product_requests', 'product_request_events')) OR (type = 'trigger' AND name IN ('trg_product_requests_insert', "
+                            + "'trg_product_requests_update', 'trg_product_requests_no_delete', 'trg_product_request_events_insert', "
+                            + "'trg_product_request_events_no_update', 'trg_product_request_events_no_delete'))")) {
+                        r.next();
+                        if (r.getLong(1) != 8) throw new IllegalStateException("schema V11 is recorded but its tables or triggers are incomplete");
+                    }
+                }
                 try (ResultSet r = s.executeQuery("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'")) {
                     r.next();
                     tables = r.getLong(1);
