@@ -540,6 +540,17 @@ try {
       C 'IM-067' (-not $prs.enabled) 'product requests stay OFF by default after the retry'
       Test-AllLogins 'IM-068' 'after the retry'
       Test-BusinessCycle 'IM-069' 'after the retry (V11)'
+      # a person runs the OLD (V10) Setup.exe over the V11 store: it must refuse before touching anything
+      $schemaBefore = (Get-DbProbe 'before-old-setup')['schema']
+      $log2 = Join-Path $WorkDir 'setup-old-over-v11.log'
+      $p2 = Start-Process -FilePath $OldInstaller -PassThru -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log2`"", '/MODE=server')
+      if (-not $p2.WaitForExit(20 * 60 * 1000)) { throw 'old setup over V11 did not finish in 20 minutes' }
+      $why = @(Get-ChildItem -LiteralPath $WorkDir, (Join-Path $DataDir 'logs') -File -ErrorAction SilentlyContinue |
+          Where-Object { $_.Name -like 'setup*' } | ForEach-Object { Get-Content -LiteralPath $_.FullName -ErrorAction SilentlyContinue } |
+          Where-Object { $_ -match 'no downgrade|newer than' } | Select-Object -First 1)
+      C 'IM-071' ($p2.ExitCode -ne 0) "the OLD V10 Setup.exe run over the V11 store is REFUSED (exit $($p2.ExitCode)): $(if ($why) { $why } else { 'reason line not found in the setup logs' })"
+      $schemaAfter = (Get-DbProbe 'after-old-setup')['schema']
+      C 'IM-072' ((Wait-Health 300) -and (Get-CurrentDir) -eq $NewDir -and $schemaBefore -eq 11 -and $schemaAfter -eq 11) "after the refused old setup: V11 program still current and healthy, database still V$schemaAfter (the V10 program never started on it)"
       Start-Service ClixSellUpdater
     }
     $v11b = @(Get-ChildItem -LiteralPath (Join-Path $DataDir 'data') -Filter 'clixsell-backup-before-v11-*.db' -ErrorAction SilentlyContinue)
