@@ -204,6 +204,24 @@ void main() {
           ar.reason('different size: photo 1.5 l, product 330 ml'),
           contains('330 ml'),
         );
+        expect(ar.reason('same size number 5'), startsWith('نفس رقم المقاس'));
+        expect(ar.reason('same size number 5'), isNot(contains('number')));
+        expect(
+          ar.reason('size number 4 not visible in the photo: check it'),
+          allOf(startsWith('رقم المقاس'), contains('4'), contains('غير ظاهر')),
+        );
+        expect(
+          ar.reason('different size number: photo 5, product 4'),
+          allOf(startsWith('رقم مقاس مختلف'), contains('photo 5')),
+        );
+        expect(
+          ar.reason('different product type: photo gel, product powder'),
+          startsWith('نوع منتج مختلف'),
+        );
+        expect(
+          ar.reason('photo says diet, product is the regular one'),
+          allOf(contains('diet'), contains('العادي')),
+        );
         expect(ar.reason('something new'), '\u2068something new\u2069');
         expect(en.reason('same brand'), 'same brand');
         expect(ar.matchScore(86), contains('86'));

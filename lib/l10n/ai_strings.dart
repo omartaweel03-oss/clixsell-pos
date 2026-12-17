@@ -220,6 +220,28 @@ class AiStrings {
     if (r == 'same brand') return 'نفس العلامة التجارية';
     if (r == 'name words in common') return 'كلمات مشتركة في الاسم';
     if (r == 'same category') return 'نفس الفئة';
+    // size NUMBER (nappies, shoes...) and product-type conflicts: checked before the generic size phrases
+    if (r.startsWith('same size number')) {
+      return 'نفس رقم المقاس ${iso(after('same size number'))}';
+    }
+    final hidden = RegExp(
+      r'^size number (.+) not visible in the photo: check it$',
+    ).firstMatch(r);
+    if (hidden != null) {
+      return 'رقم المقاس ${iso(hidden.group(1)!)} غير ظاهر في الصورة: تحقّق منه';
+    }
+    if (r.startsWith('different size number:')) {
+      return 'رقم مقاس مختلف: ${iso(after('different size number:'))}';
+    }
+    if (r.startsWith('different product type:')) {
+      return 'نوع منتج مختلف: ${iso(after('different product type:'))}';
+    }
+    final says = RegExp(
+      r'^photo says (.+), product is the regular one$',
+    ).firstMatch(r);
+    if (says != null) {
+      return 'الصورة تذكر ${iso(says.group(1)!)} والمنتج هو العادي';
+    }
     if (r.startsWith('same size')) {
       return 'نفس الحجم ${iso(after('same size'))}';
     }
