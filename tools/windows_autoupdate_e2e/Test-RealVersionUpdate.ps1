@@ -511,8 +511,7 @@ try {
   if ($ExpectedNewSchema -ge 11) {
     $pr = Get-Code 'GET' '/product-requests/status' $sh1
     Check ($pr.Code -eq 200 -and $pr.Content -match '"enabled"\s*:\s*false') "product requests exist but are OFF by default after the update: /api/product-requests/status -> $($pr.Code) $($pr.Content)"
-    $prSubmit = Invoke-WebRequest -Method Post "$Api/product-requests" -Headers (Hdr (Login $script:Stores[0].Cashier $script:Pw[$script:Stores[0].Cashier])) -Form @{ clientRequestId = 'e2e-upgrade-0001'; name = 'X'; source = 'MANUAL' } -SkipHttpErrorCheck
-    Check ([int]$prSubmit.StatusCode -ne 201 -and [int]$prSubmit.StatusCode -ne 200) "a request cannot be sent while the feature is OFF (HTTP $($prSubmit.StatusCode))"
+    # the refused submit is a POST and every POST restarts the updater's quiet period, so it is checked in section 12
   }
   $us = Invoke-RestMethod "$Api/system/update-status" -Headers $sh1
   Check ([int]$us.running.build -eq [int]$New.build -and "$($us.installation.updatedBy)" -eq 'clixsell-updater') "in-app update status: running build $($us.running.build), installed by the updater from $($us.installation.previousVersionDir)"
@@ -602,6 +601,11 @@ try {
   # ═══ 12. the POS keeps working on the new version without any Gemini configuration ═══
   $idf = Invoke-WebRequest -Method Post "$Api/ai/identify" -Headers $sh1 -Form @{ clientRequestId = 'e2e-1' } -SkipHttpErrorCheck
   Check ([int]$idf.StatusCode -eq 503 -and "$($idf.Content)" -match 'AI_NOT_CONFIGURED') "photo identification without a key answers 503 AI_NOT_CONFIGURED (HTTP $($idf.StatusCode))"
+  if ($ExpectedNewSchema -ge 11) {
+    # after the readiness and rollback checks: a POST (even a refused one) restarts the updater's quiet period
+    $prSubmit = Invoke-WebRequest -Method Post "$Api/product-requests" -Headers (Hdr (Login $st1.Cashier $script:Pw[$st1.Cashier])) -Form @{ clientRequestId = 'e2e-upgrade-0001'; name = 'X'; source = 'MANUAL' } -SkipHttpErrorCheck
+    Check ([int]$prSubmit.StatusCode -ne 201 -and [int]$prSubmit.StatusCode -ne 200) "a product request cannot be sent while the feature is OFF (HTTP $($prSubmit.StatusCode))"
+  }
   $CH1 = Hdr (Login $st1.Cashier $script:Pw[$st1.Cashier])
   $sh = Post '/shifts' $CH1 @{ drawerId = $drawers[0].drawerId; openingCash = 50 }
   $sale = Post '/sales' $CH1 @{ items = @(@{ productId = $st1.Products[30]; quantity = 1 }); paymentMethod = 'CASH'; cashReceived = 50 }
