@@ -1,6 +1,7 @@
 package com.clixsell.pos.v11;
 
 import com.clixsell.pos.config.FailedV7AttemptRecovery;
+import db.migration.V11HaltChild;
 import db.migration.V11__product_requests;
 import db.migration.V7__store_operations;
 import org.flywaydb.core.Flyway;
@@ -352,6 +353,75 @@ public class V11MigrationValidationTest {
             assertThat(n(c, "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 0")).isZero();
         }
         assertThat(flyway("11").migrate().migrationsExecuted).isZero();
+    }
+
+    static String sha256(Path f) throws Exception {
+        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(f)));
+    }
+
+    /** true when the rollback journal next to the database is HOT (header magic written: changed pages may be in the file). */
+    static boolean hotJournal(Path db) throws Exception {
+        Path j = Path.of(db + "-journal");
+        if (!Files.exists(j) || Files.size(j) < 8) return false;
+        byte[] h = java.util.Arrays.copyOf(Files.readAllBytes(j), 8);
+        return java.util.Arrays.equals(h, new byte[]{(byte) 0xd9, (byte) 0xd5, 0x05, (byte) 0xf9, 0x20, (byte) 0xa1, 0x63, (byte) 0xd7});
+    }
+
+    /**
+     * ABRUPT process exit (not an exception): a separate JVM runs V11 on this disposable store and is halted with
+     * Runtime.halt inside the open migration transaction (after the first, a middle and the last step), once with the
+     * default cache (nothing reached the database file) and once with a 10-page cache (changed pages written into the
+     * file, HOT journal left). The next opening rolls back: every row and column identical, no V11 object, integrity
+     * and foreign keys ok, Flyway at V10 with no failed row; then Flyway applies V11 exactly once.
+     */
+    @Test
+    void abruptProcessExitInsideTheV11Transaction_rolledBackOnNextOpen_thenFlywayAppliesV11Once() throws Exception {
+        TreeMap<String, List<String>> before = snapshot();
+        String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String cp = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        int attempts = 0;
+        for (String mode : new String[]{"default", "spill"}) {
+            for (int haltAt : new int[]{0, 7, V11__product_requests.stepCount() - 1}) {
+                String fileBefore = sha256(db);
+                Process p = new ProcessBuilder(javaBin, "-cp", cp, "db.migration.V11HaltChild", db.toString(), String.valueOf(haltAt), mode)
+                        .redirectErrorStream(true).start();
+                String out = new String(p.getInputStream().readAllBytes());
+                assertThat(p.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                attempts++;
+                assertThat(p.exitValue()).as("halted abruptly (not an exception exit): " + out).isEqualTo(V11HaltChild.HALT_CODE);
+                assertThat(out).contains("HALTING inside the V11 transaction after step " + haltAt).doesNotContain("Exception");
+                boolean hot = hotJournal(db);
+                boolean fileChanged = !sha256(db).equals(fileBefore);
+                if ("spill".equals(mode) && haltAt > 0) {
+                    assertThat(hot).as("spill mode leaves a HOT journal at step " + haltAt).isTrue();
+                    assertThat(fileChanged).as("spill mode wrote uncommitted pages into the database file").isTrue();
+                }
+                if ("default".equals(mode)) assertThat(fileChanged).as("default cache: database file not touched before commit").isFalse();
+                System.out.println("ABRUPT-EXIT mode=" + mode + " step=" + haltAt + " hotJournal=" + hot + " fileChangedBeforeRecovery=" + fileChanged);
+                assertThat(snapshot()).as("after an abrupt exit at step " + haltAt + " (" + mode + ")").isEqualTo(before);
+                assertThat(hotJournal(db)).as("no hot journal after the next opening").isFalse();
+                try (Connection c = DriverManager.getConnection(url())) {
+                    assertThat(n(c, "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE '%product_request%'")).isZero();
+                    try (Statement st = c.createStatement(); ResultSet r = st.executeQuery("PRAGMA integrity_check")) {
+                        r.next();
+                        assertThat(r.getString(1)).isEqualTo("ok");
+                    }
+                    assertThat(n(c, "SELECT COUNT(*) FROM pragma_foreign_key_check")).isZero();
+                    assertThat(n(c, "SELECT max(CAST(version AS INTEGER)) FROM flyway_schema_history WHERE success = 1")).isEqualTo(10);
+                    assertThat(n(c, "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 0")).isZero();
+                }
+            }
+        }
+        try (var l = Files.list(dir)) {
+            assertThat(l.filter(f -> f.getFileName().toString().startsWith(V11__product_requests.BACKUP_PREFIX)).count())
+                    .as("one verified backup per attempt, kept").isEqualTo(attempts);
+        }
+        assertThat(flyway("11").migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(flyway("11").migrate().migrationsExecuted).isZero();
+        try (Connection c = DriverManager.getConnection(url())) {
+            assertThat(n(c, "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '11' AND success = 1")).isEqualTo(1);
+            assertThat(n(c, "SELECT COUNT(*) FROM products")).isEqualTo(3);
+        }
     }
 
     @Test
