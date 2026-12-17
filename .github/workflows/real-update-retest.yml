@@ -1,14 +1,14 @@
-# ClixSell POS - re-run ONLY the real 03d38cc -> new version update test, reusing an installer/release already built
+# ClixSell POS - re-run ONLY the real version-to-version update tests, reusing an installer/release already built
 # by a Windows installer (TEST BUILD) run, instead of rebuilding Windows (about 70 minutes) after a test-script fix.
 # The reused release package is named by its commit; the report says which run and commit it came from.
 # Never creates a GitHub Release, never deploys, never touches any store.
+# On this branch: V10 -> V11 (1.0.2 build 3) from both delivered installers, 03d38cc and 7464511 (1.0.1 build 2).
 name: Real update re-test (reuses an earlier build)
 
 on:
   push:
     branches:
-      - feature/graduation-update-demo
-      - feature/graduation-autonomous-completion
+      - feature/product-requests-v11
     paths:
       - tools/windows_autoupdate_e2e/Test-RealVersionUpdate.ps1
       - tools/graduation_update_demo/**
@@ -23,35 +23,46 @@ concurrency:
 
 jobs:
   real-version-update:
-    name: REAL version update 03d38cc -> reused build (disposable runner)
+    name: REAL version update ${{ matrix.from }} -> reused V11 build (disposable runner)
     runs-on: windows-2022
     timeout-minutes: 150
     permissions:
       contents: read
       actions: read                       # only to download earlier runs' artifacts (read-only)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - from: '03d38cc'
+            old_run_id: '49454617997'
+            old_commit: '03d38cc843206f37d3fc9d3b14c5c97e75f479b4'
+            old_has_update_features: 'no'
+          - from: '7464511'
+            old_run_id: '49837861480'
+            old_commit: '7464511c338e8285088de754a8e121021296a1ad'
+            old_has_update_features: 'yes'
     env:
-      OLD_RUN_ID: '49454617997'
-      OLD_COMMIT: '03d38cc843206f37d3fc9d3b14c5c97e75f479b4'
-      NEW_RUN_ID: '49837861480'           # Windows installer (TEST BUILD) run whose release package is reused
-      NEW_COMMIT: '7464511c338e8285088de754a8e121021296a1ad'
+      NEW_RUN_ID: '49962499883'           # Windows installer (TEST BUILD) run whose release package is reused
+      NEW_COMMIT: '36007315bb4285e0ec915fb2e76ea2da61f95525'   # 1.0.2 build 3, schema V11 (only the test script changed after it)
+      OLD_SETUP_SHA256_7464511: '39b182cc8ef483c5fe56b6875a2cba7c8ed223abf82477f65afa5f8929ca4e70'
     steps:
       - name: Checkout (test script and toolkit only)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
 
-      - name: Download the OLD installer (03d38cc, earlier run)
+      - name: Download the OLD installer (earlier run)
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
-          name: ClixSell_Setup-TEST-BUILD-${{ env.OLD_COMMIT }}
+          name: ClixSell_Setup-TEST-BUILD-${{ matrix.old_commit }}
           path: ${{ runner.temp }}\old-setup
-          run-id: ${{ env.OLD_RUN_ID }}
+          run-id: ${{ matrix.old_run_id }}
           github-token: ${{ github.token }}
 
-      - name: Download the OLD release package (03d38cc, earlier run; used for the downgrade attempt)
+      - name: Download the OLD release package (earlier run; used for the downgrade attempt)
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
-          name: ClixSell-ReleaseCandidate-UNSIGNED-${{ env.OLD_COMMIT }}
+          name: ClixSell-ReleaseCandidate-UNSIGNED-${{ matrix.old_commit }}
           path: ${{ runner.temp }}\old-rc
-          run-id: ${{ env.OLD_RUN_ID }}
+          run-id: ${{ matrix.old_run_id }}
           github-token: ${{ github.token }}
 
       - name: Download the NEW release package (reused from an earlier run of this branch)
@@ -64,21 +75,29 @@ jobs:
 
       - name: Real version-to-version automatic update
         shell: pwsh
+        env:
+          FROM: ${{ matrix.from }}
+          OLD_COMMIT: ${{ matrix.old_commit }}
+          OLD_HAS_UPDATE_FEATURES: ${{ matrix.old_has_update_features }}
         run: |
           $old = @(Get-ChildItem "$env:RUNNER_TEMP\old-setup" -Recurse -Filter 'ClixSell_Setup.exe')[0].FullName
           $oldZip = @(Get-ChildItem "$env:RUNNER_TEMP\old-rc" -Recurse -Filter 'ClixSell-*.zip')[0].FullName
           $newZip = @(Get-ChildItem "$env:RUNNER_TEMP\new-rc" -Recurse -Filter 'ClixSell-*.zip')[0].FullName
-          Write-Host "old installer: $old ($((Get-FileHash $old -Algorithm SHA256).Hash))"
+          Write-Host "old installer: $old ($((Get-FileHash $old -Algorithm SHA256).Hash)) from $env:FROM"
           Write-Host "old release  : $oldZip"
           Write-Host "new release  : $newZip ($((Get-FileHash $newZip -Algorithm SHA256).Hash)) from run $env:NEW_RUN_ID, commit $env:NEW_COMMIT"
-          pwsh -NoProfile -File tools\windows_autoupdate_e2e\Test-RealVersionUpdate.ps1 -OldInstaller $old -OldReleaseZip $oldZip -NewReleaseZip $newZip -WorkDir "$env:RUNNER_TEMP\real" -ExpectedOldSchema 10 -ExpectedNewSchema 10
+          $testArgs = @('-OldInstaller', $old, '-OldReleaseZip', $oldZip, '-NewReleaseZip', $newZip, '-WorkDir', "$env:RUNNER_TEMP\real", '-ExpectedOldSchema', '10', '-ExpectedNewSchema', '11')
+          if ($env:OLD_HAS_UPDATE_FEATURES -eq 'yes') {
+            $testArgs += @('-ExpectedOldInstallerSha256', $env:OLD_SETUP_SHA256_7464511, '-ExpectedOldCommit', $env:OLD_COMMIT, '-OldHasUpdateFeatures')
+          }
+          pwsh -NoProfile -File tools\windows_autoupdate_e2e\Test-RealVersionUpdate.ps1 @testArgs
           if ($LASTEXITCODE -ne 0) { throw 'real version update test failed' }
 
       - name: Upload the report, logs and screenshots (no key material)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
-          name: ClixSell-RealVersionUpdate-retest-${{ github.sha }}
+          name: ClixSell-RealVersionUpdate-retest-${{ matrix.from }}-V11-${{ github.sha }}
           if-no-files-found: warn
           retention-days: 30
           path: |
