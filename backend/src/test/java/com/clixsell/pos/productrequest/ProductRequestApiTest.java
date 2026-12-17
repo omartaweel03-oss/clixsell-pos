@@ -154,6 +154,49 @@ class ProductRequestApiTest extends ApiTestBase {
         return n.has("code") ? n.get("code").asText() : n.toString();
     }
 
+    // ── photo privacy expiry ─────────────────────────────────────────────────────────────
+
+    long submitPhoto(String token, String clientId, String name) throws Exception {
+        MvcResult r = mvc.perform(submitReq(token, clientId, name, null, "PHOTO_AI")
+                .file(new MockMultipartFile("image", "p.jpg", "image/jpeg", jpegWithExifOrientation6(320, 160))))
+                .andExpect(status().isCreated()).andReturn();
+        return body(r).get("request").get("requestId").asLong();
+    }
+
+    @Test
+    void decisionRemovesThePhotoInTheSameTransactionAndCanceledPhotosAreRemovedAtTheNextDecision() throws Exception {
+        long rejected = submitPhoto(shini.cashierToken(), "purge-rej-1", "Snack to reject");
+        long canceled = submitPhoto(cashier2Token, "purge-can-1", "Snack to cancel");
+        long approved = submitPhoto(shini.cashierToken(), "purge-app-1", "Snack to approve");
+
+        // cancel by the requester: the photo is no longer served, but only a Store Admin may record its removal
+        assertThat(postJson(cashier2Token, "/api/product-requests/" + canceled + "/cancel", "{\"version\":0}").getResponse().getStatus()).isEqualTo(200);
+        mvc.perform(get("/api/product-requests/" + canceled + "/image").header("Authorization", bearer(cashier2Token))).andExpect(status().isNotFound());
+        assertThat(count("SELECT COUNT(*) FROM product_requests WHERE request_id = ? AND image IS NOT NULL", canceled)).isEqualTo(1);
+
+        // rejection: this photo AND the canceled one are removed with the decision; one IMAGE_PURGED event each
+        assertThat(postJson(shini.adminToken(), "/api/product-requests/" + rejected + "/reject",
+                "{\"version\":0,\"reason\":\"Not sold here\"}").getResponse().getStatus()).isEqualTo(200);
+        for (long id : new long[]{rejected, canceled}) {
+            assertThat(count("SELECT COUNT(*) FROM product_requests WHERE request_id = ? AND image IS NULL AND image_mime IS NULL "
+                    + "AND image_purged_at IS NOT NULL", id)).isEqualTo(1);
+            assertThat(count("SELECT COUNT(*) FROM product_request_events WHERE request_id = ? AND action = 'IMAGE_PURGED'", id)).isEqualTo(1);
+        }
+        assertThat(count("SELECT COUNT(*) FROM product_requests WHERE request_id = ? AND status = 'REJECTED' "
+                + "AND decision_note = 'Not sold here'", rejected)).isEqualTo(1);   // nothing else of the request changed
+        mvc.perform(get("/api/product-requests/" + rejected + "/image").header("Authorization", bearer(shini.adminToken()))).andExpect(status().isNotFound());
+
+        // the pending one keeps its photo until it is decided; approval with "use the photo" copies it to the product first
+        assertThat(count("SELECT COUNT(*) FROM product_requests WHERE request_id = ? AND image IS NOT NULL", approved)).isEqualTo(1);
+        String json = approveJson(0, "Snack Approved", null, true, 3).replace("\"useRequestPhoto\":false", "\"useRequestPhoto\":true");
+        MvcResult ok = postJson(shini.adminToken(), "/api/product-requests/" + approved + "/approve", json);
+        assertThat(ok.getResponse().getStatus()).isEqualTo(200);
+        long pid = body(ok).get("createdProductId").asLong();
+        assertThat(count("SELECT COUNT(*) FROM products WHERE product_id = ? AND image IS NOT NULL", pid)).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM product_requests WHERE request_id = ? AND image IS NULL AND image_purged_at IS NOT NULL", approved)).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM product_request_events WHERE request_id = ? AND action = 'IMAGE_PURGED'", approved)).isEqualTo(1);
+    }
+
     // ── submit, idempotency, validation ──────────────────────────────────────────────────
 
     @Test

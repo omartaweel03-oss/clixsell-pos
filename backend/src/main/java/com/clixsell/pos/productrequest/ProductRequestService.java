@@ -258,8 +258,11 @@ public class ProductRequestService {
         try {
             Long id = tx.execute(s -> insertNew(user, storeId, d, fp, image));
             return new SubmitResult(summary(id), false);
-        } catch (DataIntegrityViolationException e) {
-            // a parallel submission with the same key won the race: answer like a retry (or refuse a reused id)
+        } catch (org.springframework.dao.DataAccessException e) {
+            // a parallel submission with the same key won the race: answer like a retry (or refuse a reused id).
+            // The SQLite driver's UNIQUE failure can reach us as UncategorizedSQLException (seen in the packaged
+            // jar under 4 parallel identical submits), not only as DataIntegrityViolationException.
+            if (!isConstraintViolation(e)) throw e;
             Optional<SubmitResult> again = replay(storeId, user.userId(), d.clientRequestId(), fp);
             if (again.isPresent()) return again.get();
             if (d.barcode() != null && pendingForBarcode(storeId, d.barcode()).isPresent()) throw pendingBarcode();
@@ -271,6 +274,19 @@ public class ProductRequestService {
             if (again.isPresent()) return again.get();
             throw e;
         }
+    }
+
+    /** A UNIQUE/CHECK/FK refusal by SQLite, whatever Spring type wraps it (never a trigger rule: those keep their code). */
+    static boolean isConstraintViolation(Throwable e) {
+        if (e instanceof DataIntegrityViolationException) return true;
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof org.sqlite.SQLiteException se) {
+                String code = se.getResultCode() == null ? "" : se.getResultCode().name();
+                return code.startsWith("SQLITE_CONSTRAINT") && !code.equals("SQLITE_CONSTRAINT_TRIGGER");
+            }
+            if (t.getCause() == t) break;
+        }
+        return false;
     }
 
     private Optional<SubmitResult> replay(long storeId, long userId, String clientId, String fp) {
@@ -470,9 +486,28 @@ public class ProductRequestService {
         return out;
     }
 
+    /**
+     * Privacy expiry of request photos (the V11 schema allows exactly this change on a final request): the photo of a
+     * request is removed in the same transaction as the manager's decision (if the manager chose "use the request
+     * photo", the product keeps its own copy, as decided). A CANCELED request's photo cannot be removed by the cashier
+     * (the database only lets a Store Admin record IMAGE_PURGED), so it is no longer served and is removed in the next
+     * decision transaction of a manager of that store. Nothing else of the request changes; each removal is an event.
+     */
+    private void purgePhotos(long storeId, long managerId, long decidedId, String now) {
+        List<Long> ids = jdbc.queryForList("SELECT request_id FROM product_requests WHERE store_id = ? AND image IS NOT NULL "
+                + "AND (request_id = ? OR status = 'CANCELED') ORDER BY request_id", Long.class, storeId, decidedId);
+        for (Long rid : ids) {
+            int n = jdbc.update("UPDATE product_requests SET image = NULL, image_mime = NULL, image_purged_at = ? "
+                    + "WHERE request_id = ? AND store_id = ? AND status <> 'PENDING' AND image IS NOT NULL", now, rid, storeId);
+            if (n == 1) event(rid, storeId, managerId, "IMAGE_PURGED", Map.<String, Object>of("reason", rid == decidedId ? "decided" : "canceled"));
+        }
+    }
+
     public Image image(CurrentUser user, long id) {
         visible(user, id);
-        List<Image> img = jdbc.query("SELECT image, image_mime FROM product_requests WHERE request_id = ? AND image IS NOT NULL",
+        // only a PENDING request's photo is served: a decided or canceled request's photo is (being) removed
+        List<Image> img = jdbc.query("SELECT image, image_mime FROM product_requests WHERE request_id = ? AND image IS NOT NULL "
+                + "AND status = 'PENDING'",
                 (rs, i) -> new Image(rs.getBytes(1), rs.getString(2)), id);
         if (img.isEmpty()) throw new ProductRequestException(HttpStatus.NOT_FOUND, "PRODUCT_REQUEST_IMAGE_NOT_FOUND", "This request has no photo");
         return img.get(0);
@@ -515,6 +550,7 @@ public class ProductRequestService {
                     user.userId(), now, why, now, id, version);
             if (n != 1) throw stillPendingOr(id);
             event(id, r.storeId(), user.userId(), "REJECTED", Map.of());
+            purgePhotos(r.storeId(), user.userId(), id, now);
         });
         return summary(id);
     }
@@ -575,11 +611,13 @@ public class ProductRequestService {
                 det.put("openingQuantity", p.getQuantity());
                 event(id, storeId, user.userId(), "APPROVED", det);
                 fault("after-event");
+                purgePhotos(storeId, user.userId(), id, now);
             });
         } catch (DuplicateBarcodeException e) {
             throw new ProductRequestException(HttpStatus.CONFLICT, "PRODUCT_ALREADY_EXISTS", "A product with this barcode is already in the store");
-        } catch (DataIntegrityViolationException e) {
+        } catch (org.springframework.dao.DataAccessException e) {
             // e.g. a parallel approval created the same barcode first: nothing of this attempt was kept
+            if (!isConstraintViolation(e)) throw e;
             throw new ProductRequestException(HttpStatus.CONFLICT, "PRODUCT_REQUEST_CHANGED", "The request or the barcode changed; reload it");
         }
         return summary(id);
