@@ -274,8 +274,10 @@ else:
                                                                                'barcode': known_bc, 'source': 'BARCODE_SCAN'})), 'PRODUCT_ALREADY_EXISTS')
 
     print('--- F. The product appears before approval: no duplicate, no money')
-    late_bc = ean13('7292' + digits[1:9])
-    s, sub, _ = submit(c1, {'clientRequestId': cid(), 'name': 'E2E Late Product', 'barcode': late_bc, 'source': 'BARCODE_SCAN'}); rf = sub['request']
+    late_bc = ean13('7296' + digits[:8])   # never equal to known_bc ('729' + digits[:9]); '7292' + digits[1:9] was, whenever digits started with 2
+    s, sub, _ = submit(c1, {'clientRequestId': cid(), 'name': 'E2E Late Product', 'barcode': late_bc, 'source': 'BARCODE_SCAN'})
+    if s != 201: print('    late-product request answered', s, sub)
+    rf = sub['request']
     s, p, _ = call('/products', s1['admin'], 'POST', {'name': 'E2E Late Product (added by hand)', 'barcode': late_bc, 'category': 'other',
                                                       'sellingPrice': 4, 'costPrice': 2, 'quantity': 3, 'minStock': 1,
                                                       'supplierName': 'E2E Supplier'})
